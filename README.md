@@ -1,7 +1,37 @@
-# Xiao Ai signed theme updates
+# 小爱 Codex：签名更新渠道
 
-This branch serves signed theme-only update bundles for the local Xiao Ai launcher. Version 0.2.0 targets the verified Codex runtime 26.1123.101703; it does not claim compatibility with newer native runtimes.
+当前发布：**0.3.0 · 2026-12-09**。
 
-The client pins an Ed25519 public key, verifies the entire compressed payload and each build file, checks its storage budget, and prepares a verified rollback before installation. A running Codex process is never overwritten. The independent updater remains available when the main application cannot start.
+| 文件 | 用途 |
+| --- | --- |
+| [channel.json](channel.json) | 签名主题构建，含界面、玻璃、星光、入口及相关功能。 |
+| [control-channel.json](control-channel.json) | 签名维护包，含启动器、更新恢复逻辑、适配表、主题源码与构建。 |
 
-No Codex binaries, personal profiles, conversations, backgrounds, credentials, or private signing keys are published here. The main branch is unchanged.
+这些文件供已配置可信渠道的小爱启动器读取，不是独立安装包，也无需手动解压覆盖。
+日常入口定期检查更新；更新与恢复窗口可手动检查。安装前请保存内容并正常退出正在使用的小爱。
+
+## 0.3.0
+
+- 修复维护窗口“安装并打开”误走准备流程、失败后反复返回维护窗口的问题。
+- 允许维护空闲的小爱程序副本；已有官方窗口继续运行，个人资料仍等待相关窗口完全退出后再打开。
+- 使用独立空资料验证新版主题启动。临时文件被 Windows 占用时延后清理，不把已成功启动的版本误判为失败。
+- 安装过程中按写入量计账并定期核对总量，避免每替换一个文件都重扫整个项目。
+- 程序备份、候选、缓存及诊断纳入 4,000,000,000 字节预算，只有两个指定背景目录例外。该预算不是操作系统硬配额。
+- 保留原主题功能、个人参数和自由拖动。新版打开个人资料后禁止自动降级，改用同版本修复。
+
+## 兼容与验证
+
+主题构建基线为 Codex **26.1123.101703**；维护包另含经过校验的 **26.1201.41126** 适配表，对应 Windows MSIX **26.1201.5006.0**。已在维护者本机完成后者的隔离启动及个人窗口主题就绪检查。未知接口变化仍会拒绝安装，不能保证任意未来版本自动兼容。
+
+本次构建、语法检查、**220 项 JavaScript 测试和 61 项 Python 测试**通过。
+就绪信号证明主题初始化完成，不代替每台电脑的视觉与交互验收。
+
+客户端固定 Ed25519 公钥，验证压缩包签名和逐文件哈希；下载、解压、写入路径和容量均受限。
+两个签名包在同一次 Git 提交中发布。
+
+| 文件 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| channel.json | 316355 | `8a0bb795eccac08e6f0815cdf4f8cc1a98a610a20b6e194c333c2eb279ba81c0` |
+| control-channel.json | 999803 | `662e6ff05f8bc09efe86eaa38065ee67412a6ae49aeab72dbb47f5889bf37a2b` |
+
+这里不发布官方 Codex 程序、个人资料、聊天、背景、凭据或签名私钥。历史版本保留在本分支的 Git 记录中。
