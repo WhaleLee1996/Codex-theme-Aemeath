@@ -9,7 +9,9 @@
       "glow": 12,
       "glowMode": "breathe",
       "breathPeriod": 6,
-      "breathPeak": 100
+      "breathPeak": 100,
+      "composerOpacity": 30,
+      "composerBlur": 0
     },
     "tokens": {
       "ink": "#422b40",
@@ -61,7 +63,9 @@
       "glow": 12,
       "glowMode": "breathe",
       "breathPeriod": 6,
-      "breathPeak": 100
+      "breathPeak": 100,
+      "composerOpacity": 72,
+      "composerBlur": 0
     },
     "tokens": {
       "ink": "#fff1f8",

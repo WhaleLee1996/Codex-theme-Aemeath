@@ -74,11 +74,12 @@ test('runtime observes asynchronously mounted native menus and releases position
   const {win,doc,native,anchor,frame,state,choice}=setup(t);native.dispose();state.async=true;const {service}=services();
   win.ResizeObserver=class{observe(){}unobserve(){}disconnect(){}};win.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});
   win.electronBridge={getSentryInitOptions:()=>({appVersion:'26.1027.30824'})};win.aemeathWish={readSettings:async()=>({config:{glowMode:'manual'}}),getBackgrounds:async()=>({folder:'test',images:[{id:'stars'}]}),readImage:async()=>({bytes:new Uint8Array([1]),mime:'image/png'}),saveSettings:async()=>({}),diagnostics:async()=>({})};
-  const api=await startTheme(win,{shared:{Vct:service}});t.after(()=>api.dispose());const tick=()=>new Promise(r=>win.setTimeout(r,80));await tick();
+  const api=await startTheme(win,{shared:{Vct:service}});t.after(()=>api.dispose());const waitFor=async condition=>{const deadline=performance.now()+2000;while(!condition()&&performance.now()<deadline)await new Promise(r=>win.setTimeout(r,16));assert.ok(condition(),'native UI state did not settle within 2 seconds');};
   const shadow=doc.querySelector('aemeath-wish-theme').shadowRoot,chip=shadow.querySelector('.aw-project-chip');chip.getBoundingClientRect=anchor.getBoundingClientRect;
-  chip.click();await tick();assert.equal(frame.getBoundingClientRect().left,700);assert.equal(frame.getBoundingClientRect().bottom,592);
-  choice.click();await tick();assert.equal(shadow.querySelector('.aw-current-project').textContent,'Example project');assert.equal(frame.hasAttribute('data-aw-project-popup'),false);
-  chip.click();await tick();assert.equal(frame.hasAttribute('data-aw-project-popup'),true);
-  const enabled=shadow.querySelector('[data-setting="enabled"]');enabled.checked=false;enabled.dispatchEvent(new win.Event('input',{bubbles:true}));await tick();
+  await waitFor(()=>!shadow.querySelector('.aw-main').hidden&&!chip.disabled);
+  chip.click();await waitFor(()=>frame.hasAttribute('data-aw-project-popup'));assert.equal(frame.getBoundingClientRect().left,700);assert.equal(frame.getBoundingClientRect().bottom,592);
+  choice.click();await waitFor(()=>shadow.querySelector('.aw-current-project').textContent==='Example project'&&!frame.hasAttribute('data-aw-project-popup'));assert.equal(shadow.querySelector('.aw-current-project').textContent,'Example project');assert.equal(frame.hasAttribute('data-aw-project-popup'),false);
+  chip.click();await waitFor(()=>frame.hasAttribute('data-aw-project-popup'));assert.equal(frame.hasAttribute('data-aw-project-popup'),true);
+  const enabled=shadow.querySelector('[data-setting="enabled"]');enabled.checked=false;enabled.dispatchEvent(new win.Event('input',{bubbles:true}));await waitFor(()=>!frame.hasAttribute('data-aw-project-popup'));
   assert.equal(frame.hasAttribute('data-aw-project-popup'),false);assert.equal(frame.style.getPropertyValue('--aw-picker-dx'),'');assert.equal(frame.style.transform,'translate(500px, 500px)');
 });

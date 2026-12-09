@@ -1,4 +1,5 @@
 import test from 'node:test';
+import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
 import {createView} from '../src/ui.mjs';
@@ -48,8 +49,7 @@ test('document entry paints the frozen artwork itself; settings keep a separate 
   const layer=view.$('.aw-control-layer'),companion=view.companion;
   assert.equal(opened,2);assert.equal(layer.contains(companion),false);assert.equal(layer.contains(view.$('.aw-settings')),true);
   assert.equal(companion.parentElement,document.body);assert.equal(companion.getRootNode(),document);
-  const frozen=document.createElement('template');frozen.innerHTML=template;
-  const artwork=frozen.content.querySelector('.aw-companion img').getAttribute('src');
+  const artwork='data:image/webp;base64,'+fs.readFileSync(new URL('../assets/aemeath.webp',import.meta.url)).toString('base64');
   assert.equal(companion.style.backgroundImage.includes(artwork),true);
   assert.equal(companion.childElementCount,0);assert.equal(companion.draggable,false);
   assert.equal(companion.hasAttribute('data-tooltip'),false);
@@ -129,7 +129,8 @@ test('entry diagnostics record only bounded entry interactions and the glass con
   dom.window.document.querySelector('#native').click();
   const report=view.diagnoseCompanion();assert.equal(report.pointerSamples.length,12);
   assert.ok(report.pointerSamples.every(e=>e.x===40&&e.y===210));
-  assert.equal(view.root.querySelector('[data-setting="opacity"]').closest('label').textContent.includes('卡片与输入框不透明度'),true);
+  assert.equal(view.root.querySelector('[data-setting="opacity"]').closest('label').textContent.includes('卡片不透明度'),true);
+  assert.equal(view.root.querySelector('[data-setting="composerOpacity"]').closest('label').textContent.includes('输入框不透明度'),true);
 });
 
 test('theme choice remains above child tabs and the settings scope follows the selected theme',t=>{

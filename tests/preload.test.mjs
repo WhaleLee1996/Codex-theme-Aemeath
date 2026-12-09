@@ -26,7 +26,7 @@ test('native diagnostic geometry comes only from the authenticated app sender an
   const handlers=new Map(),bounds={x:20,y:30,width:1200,height:800};let nativeReads=0;
   const owner={isDestroyed:()=>false,getBounds:()=>bounds,getContentBounds:()=>bounds};
   const auxiliary={isDestroyed:()=>false,isVisible:()=>true,getBounds:()=>({x:900,y:600,width:200,height:200}),isAlwaysOnTop:()=>true};
-  install({ipcMain:{handle:(name,fn)=>handlers.set(name,fn)},app:{getVersion:()=> '26.1027.30824'},BrowserWindow:{fromWebContents:()=>{nativeReads++;return owner;},getAllWindows:()=>[owner,auxiliary]}},{workspaceRoot:workspace,runtimeRoot:path.join(workspace,'runtime'),assets:[],themeVersion:'0.1.8',adapterVersion:'test'});
+  install({ipcMain:{handle:(name,fn)=>handlers.set(name,fn)},app:{getVersion:()=> '26.1027.30824'},BrowserWindow:{fromWebContents:()=>{nativeReads++;return owner;},getAllWindows:()=>[owner,auxiliary]}},{pathMode:'runtime-relative',workspaceRoot:'../..',runtimeRoot:'.',assets:[],themeVersion:'0.1.8',adapterVersion:'test'},path.join(workspace,'runtime/test/resources'));
   const call=handlers.get('aemeath-wish:diagnostics'),frame={url:'app://-/index.html'},sender={mainFrame:frame,getZoomFactor:()=>1.2};
   await assert.rejects(()=>call({sender,senderFrame:{url:'https://external.invalid'}},{}),/主应用窗口/);
   assert.equal(nativeReads,0);

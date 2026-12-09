@@ -19,7 +19,7 @@ def asar_header_digest(archive):
         return hashlib.sha256(header).hexdigest()
 
 
-def integrity_resource(data):
+def integrity_resources(data):
     if data[:2] != b'MZ':
         raise ValueError('Expected a PE executable')
     pe = struct.unpack_from('<I', data, 0x3c)[0]
@@ -79,31 +79,43 @@ def integrity_resource(data):
     start, size = resources[0]
     raw = data[start:start+size]
     records = json.loads(raw.rstrip(b'\0'))
-    if not isinstance(records, list) or len(records) != 1:
+    if not isinstance(records, list) or not 1 <= len(records) <= 2:
         raise ValueError('Unknown ASAR integrity resource shape')
-    record = records[0]
-    if record.get('file', '').replace('/', '\\') != 'resources\\app.asar' or record.get('alg', '').lower() != 'sha256':
-        raise ValueError('Unexpected integrity resource target')
-    value = record.get('value', '')
-    if len(value) != 64 or any(c not in '0123456789abcdef' for c in value):
-        raise ValueError('Invalid integrity digest')
-    needle = value.encode('ascii')
-    if raw.count(needle) != 1:
-        raise ValueError('Ambiguous integrity digest location')
-    return {'digest': value, 'offset': start+raw.index(needle)}
+    result = {}
+    for record in records:
+        target = record.get('file', '').replace('\\', '/')
+        if target not in ('resources/app.asar', 'resources/webview.asar') or target in result or record.get('alg', '').lower() != 'sha256':
+            raise ValueError('Unexpected or duplicate integrity resource target')
+        value = record.get('value', '')
+        if len(value) != 64 or any(c not in '0123456789abcdef' for c in value):
+            raise ValueError('Invalid integrity digest')
+        needle = value.encode('ascii')
+        if raw.count(needle) != 1:
+            raise ValueError('Ambiguous integrity digest location')
+        result[target] = {'digest': value, 'offset': start+raw.index(needle)}
+    if 'resources/app.asar' not in result:
+        raise ValueError('Missing main archive integrity resource')
+    return result
 
 
-def packaged_executable(source_bytes, source_digest, target_digest):
-    resource = integrity_resource(source_bytes)
+def integrity_resource(data, archive='resources/app.asar'):
+    records = integrity_resources(data)
+    if archive not in records:
+        raise ValueError('Missing archive integrity resource: ' + archive)
+    return records[archive]
+
+
+def packaged_executable(source_bytes, source_digest, target_digest, archive="resources/app.asar"):
+    resource = integrity_resource(source_bytes, archive)
     if resource['digest'] != source_digest:
         raise ValueError('Original executable and ASAR do not match')
     if len(target_digest) != 64 or any(c not in '0123456789abcdef' for c in target_digest):
         raise ValueError('Invalid target digest')
     start = resource['offset']
     updated = source_bytes[:start] + target_digest.encode('ascii') + source_bytes[start+64:]
-    if integrity_resource(updated)['digest'] != target_digest:
+    if integrity_resource(updated, archive)['digest'] != target_digest:
         raise ValueError('Packaging integrity update failed')
-    return updated, {'resource': 'Integrity/ElectronAsar', 'sourceHeaderSha256': source_digest,
+    return updated, {'resource': 'Integrity/ElectronAsar', 'archive': archive, 'sourceHeaderSha256': source_digest,
                      'stagedHeaderSha256': target_digest, 'modifiedByteRange': [start, start+64],
                      'onlyPackagingDigestChanged': True, 'originalPublisherSignaturePreserved': False}
 

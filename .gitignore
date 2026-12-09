@@ -16,3 +16,10 @@ __pycache__/
 .env
 .env.*
 !.env.example
+updates/
+share/
+for_dsh/
+preview/
+handoff/
+Icons/
+!update-channel.example.json

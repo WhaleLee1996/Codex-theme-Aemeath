@@ -29,7 +29,7 @@ test('both theme folders and current image IDs survive a real rename; settings a
     fs.writeFileSync(path.join(folder,'小爱.png'),png);themes[name]={folder};
   }
   const original={schemaVersion:2,themes};storage.writeAtomic(path.join(before,'data/background-source.json'),original);
-  const config={schemaVersion:7,theme:'plum',opacity:0,companionSize:157,pinnedProjects:[{key:'chatgpt:test',name:'keep'}],themeAdjustments:{rose:{opacity:92,wallpaperId:imageId(path.join(themes.rose.folder,'小爱.png'))},plum:{opacity:0,wallpaperId:imageId(path.join(themes.plum.folder,'小爱.png'))}}};
+  const config={schemaVersion:8,theme:'plum',opacity:0,companionSize:157,pinnedProjects:[{key:'chatgpt:test',name:'keep'}],themeAdjustments:{rose:{opacity:92,wallpaperId:imageId(path.join(themes.rose.folder,'小爱.png'))},plum:{opacity:0,wallpaperId:imageId(path.join(themes.plum.folder,'小爱.png'))}}};
   storage.saveConfig(config);const settingsBytes=fs.readFileSync(path.join(before,'data/settings.json'));
   const library=createBackgrounds(before,[],storage.writeAtomic);
   for(const name of ['rose','plum'])assert.equal((await library.list(name)).images[0].id,config.themeAdjustments[name].wallpaperId);
@@ -88,5 +88,11 @@ test('packaged roots and asset paths resolve against the moved Electron resource
   assert.throws(()=>resolveConfiguration({...config,workspaceRoot:'..'},resources),/目录结构/);
   for(const assetPath of ['../external/photo.png',path.join(before,'preview/assets/小爱.png')]) {
     assert.throws(()=>resolveConfiguration({...config,assets:[{path:assetPath}]},resources),/相对路径|超出/);
+  }
+});
+
+test('obsolete or unknown packaged path formats cannot bypass relative-root checks',()=>{
+  for(const pathMode of [undefined,'absolute','future']) {
+    assert.throws(()=>resolveConfiguration({pathMode,workspaceRoot:'D:/old-location',runtimeRoot:'D:/old-location/runtime',assets:[]}),/不支持的主题路径配置/);
   }
 });

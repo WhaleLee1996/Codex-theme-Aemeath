@@ -6,8 +6,9 @@ import {loadNativeBindings} from '../src/native-loader.mjs';
 import {NativeDom} from '../src/native.mjs';
 import {startTheme} from './theme-fixture.mjs';
 import {services} from './fixtures.mjs';
-const compatibility=JSON.parse(fs.readFileSync(new URL('../adapters/26.1111.21308.json',import.meta.url)));
-const fixture=`<html><body><aside data-slate-sidebar-content></aside><div class="root-HUUPVC" role="group"><button>Chat</button><button>Work</button></div><main data-app-shell-main-surface="default"><div class="MainContentTopFade-T6W4RS background-j0etS7" aria-hidden="true"></div><div data-feature="game-source"><div style="view-transition-name:var(--vt-splash-screen-headline)"><h1 class="heading-xl invisible" aria-hidden="true" inert>Headline sizing copy</h1><div class="heading-xl"><h1>Home headline</h1></div></div></div><div data-testid="home-icon"></div><div data-home-feed-composer><div data-thread-find-composer="true"><div data-codex-composer-root><div data-composer-surface-variant="default"><div contenteditable="true" role="textbox" class="ProseMirror">Unsent draft</div><button id="send">Send</button></div><div data-composer-rail><div data-composer-utility-rail><button aria-label="Choose project">Example</button></div></div></div></div></div><div data-thread-scroll-footer><div class="background-uNUrfY surface-nr8PSS" aria-hidden="true"></div></div><section><div class="CodeBlockPlaceholder-rW0eah">Code</div><div class="MermaidBlock-zsG6ii"><svg><text>Diagram</text></svg></div></section></main></body></html>`;
+import {fadeClasses,anchoredFadeClasses} from './fixtures/shell-backdrop-26.1123.101703.mjs';
+const compatibility=JSON.parse(fs.readFileSync(new URL('../adapters/26.1123.101703.json',import.meta.url)));
+const fixture=`<html><body><aside data-slate-sidebar-content></aside><div class="root-HUUPVC" role="group"><button>Chat</button><button>Work</button></div><main data-app-shell-main-surface="default"><div data-feature="game-source"><div style="view-transition-name:var(--vt-splash-screen-headline)"><h1 class="heading-xl invisible" aria-hidden="true" inert>Headline sizing copy</h1><div class="heading-xl"><h1>Home headline</h1></div></div></div><div data-testid="home-icon"></div><div data-home-feed-composer><div data-thread-find-composer="true"><div data-codex-composer-root><div data-composer-surface-variant="default"><div contenteditable="true" role="textbox" class="ProseMirror">Unsent draft</div><button id="send">Send</button></div><div data-composer-rail><div data-composer-utility-rail><button aria-label="Choose project">Example</button></div></div></div></div></div><div data-thread-scroll-footer><div class="background-uNUrfY surface-nr8PSS" aria-hidden="true"></div><div class="${fadeClasses}" aria-hidden="true"></div><div class="${anchoredFadeClasses}" aria-hidden="true"></div></div><section><div class="CodeBlockPlaceholder-rW0eah">Code</div><div class="MermaidBlock-zsG6ii"><svg><text>Diagram</text></svg></div></section></main></body></html>`;
 
 test('Rspack binding reuses initialized instances and sees later startup without calling factories',async()=>{
   const imports=[];let executions=0;
@@ -15,11 +16,11 @@ test('Rspack binding reuses initialized instances and sees later startup without
   const bindings=await loadNativeBindings({baseURI:'app://-/index.html'},compatibility,{importModule:async url=>{imports.push(url);return {__webpack_require__:requireNative};}});
   assert.equal(bindings.getServices(),undefined);assert.equal(bindings.getCloud(),undefined);
   const service={projectCatalog:{}}, client={safeGet(){}};
-  requireNative.c.GaA7={exports:{appServices:service}};requireNative.c.Ghh3={exports:{Request:client}};
+  requireNative.c.GaA7={exports:{appServices:service}};requireNative.c.Kwur={exports:{Request:client}};
   assert.equal(bindings.getServices(),service);assert.equal(bindings.getCloud(),client);
   const replacement={projectCatalog:{updated:true}};requireNative.c.GaA7.exports.appServices=replacement;
   assert.equal(bindings.getServices(),replacement);assert.equal(executions,0);
-  assert.deepEqual(imports,['app://-/assets/348410.374a9b8f98.js']);
+  assert.deepEqual(imports,['app://-/assets/348410.edd33fd3e8.js']);
 });
 
 test('missing native loader degrades data access and reports the error',async()=>{
@@ -34,7 +35,7 @@ test('new home wrappers, composer div and decorative layers are identified and r
   const original=doc.body.innerHTML,editor=doc.querySelector('[contenteditable]');
   assert.equal(native.attach().isHome,true);assert.equal(native.nodes.composer.tagName,'DIV');
   assert.equal(native.nodes.rails.length,1);assert.equal(native.nodes.projectTrigger.getAttribute('aria-label'),'Choose project');
-  assert.equal(doc.querySelectorAll('[data-aw-native-backdrop]').length,2);
+  assert.equal(doc.querySelectorAll('[data-aw-native-backdrop]').length,3);
   assert.ok(doc.querySelector('.CodeBlockPlaceholder-rW0eah').hasAttribute('data-aw-code'));
   assert.ok(doc.querySelector('.MermaidBlock-zsG6ii').hasAttribute('data-aw-visual'));
   native.enhanceHome(true);assert.ok(doc.querySelector('[data-feature]').hasAttribute('data-aw-original-hero'));

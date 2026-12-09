@@ -1,4 +1,4 @@
-import {cloudThreads, mergeThreads, normalizeProjects, projectFilter, rankProjects} from './core.mjs';
+import {cloudThreads, mergeThreads, normalizeProjects, projectFilter} from './core.mjs';
 
 // Every native selector and private capability stays in this versioned adapter.
 export const SELECTORS = Object.freeze({
@@ -11,7 +11,9 @@ export const SELECTORS = Object.freeze({
   projectPicker: '[data-composer-navigation-target="workspace-project"]',
   composer: '[data-codex-composer-root], form[data-thread-find-composer]',
   surface: '[data-composer-surface-variant]',
-  input: '[contenteditable="true"][role="textbox"], .ProseMirror[contenteditable="true"], textarea',
+  // Native send/disabled transitions temporarily make the same editor read-only.
+  // Identify its painted surface independently; never change its editability.
+  input: '[role="textbox"][contenteditable], .ProseMirror[contenteditable], textarea',
   homeComposer: '[data-home-feed-composer]',
   header: 'header[data-app-shell-header-layout]',
   modeToggle: '._root_1q7e3_1[role="group"]',
@@ -19,6 +21,7 @@ export const SELECTORS = Object.freeze({
   composerRailFrame: '[data-composer-rail]',
   writingSurface: '[data-oai-writing-block-surface]',
   userMessageBubble: '[data-user-message-bubble]',
+  transcript: '[data-thread-user-message-navigation-content]',
   codeSurface: '[data-code-block], ._CodeBlockPlaceholder_xjxw3_2',
   visualSurface: '[data-testid="chatgpt-chart-content-reference"], [data-chatgpt-mermaid-preview], ._MermaidBlock_xjxw3_2, [data-code-block-preview-pane]',
   popupFrame: '[data-radix-popper-content-wrapper]',
@@ -68,7 +71,7 @@ export class NativeCloud {
 }
 
 export class NativeCatalog {
-  constructor(getServices, {cloud = null, getPins = () => null} = {}) { this.getServices = getServices; this.cloud = cloud; this.getPins = getPins; this.projects = []; this.selection = null; this.refreshing = null; this.errors = []; }
+  constructor(getServices, {cloud = null, getPins}) { this.getServices = getServices; this.cloud = cloud; this.getPins = getPins; this.projects = []; this.selection = null; this.refreshing = null; this.errors = []; }
   async refresh() {
     if (this.refreshing) return this.refreshing;
     this.refreshing = (async () => {
@@ -100,7 +103,7 @@ export class NativeCatalog {
     const pins = this.getPins();
     this.projects = await mapLimit(normalizeProjects(local, remote, cloud), 3, async p => {
       const filter = projectFilter(p, memberships);
-      if (pins && !pins.some(pin => pin?.key === p.key)) return {...p, filter, threads:[], nextCursor:null, unloaded:true};
+      if (!pins.some(pin => pin?.key === p.key)) return {...p, filter, threads:[], nextCursor:null, unloaded:true};
       try {
         const page = await this.readPage({...p, filter});
         if (!Array.isArray(page?.entries)) throw new Error('对话目录数据格式已改变');
@@ -117,7 +120,7 @@ export class NativeCatalog {
   }
   snapshot() {
     const pins = this.getPins();
-    const projects = pins ? pins.map(pin => pin ? this.projects.find(p => p.key === pin.key) ?? {...pin, missing:true, threads:[]} : null) : rankProjects(this.projects);
+    const projects = pins.map(pin => pin ? this.projects.find(p => p.key === pin.key) ?? {...pin, missing:true, threads:[]} : null);
     return {projects, allProjects:this.projects, selection:this.selection, errors:this.errors};
   }
   async more(id) {
@@ -136,14 +139,15 @@ export class NativeCatalog {
 
 // Restore only properties we still own; never undo a subsequent native update.
 export class MutationJournal {
-  constructor() { this.items = new Map(); this.styles = new Map(); }
+  constructor() { this.items = new Map(); this.styles = new Map(); this.generation = 0; }
+  begin() { this.generation++; }
   attr(node, key, value) {
     if (!node) return;
     let entries = this.items.get(node);
     if (!entries) this.items.set(node, entries = new Map());
     if (!entries.has(key)) entries.set(key, {previous: node.getAttribute(key), owned: null});
     const item = entries.get(key);
-    item.owned = String(value);
+    item.owned = String(value); item.generation = this.generation;
     if (node.getAttribute(key) !== item.owned) node.setAttribute(key, item.owned);
   }
   css(node, key, value) {
@@ -151,32 +155,80 @@ export class MutationJournal {
     let entries = this.styles.get(node);
     if (!entries) this.styles.set(node, entries = new Map());
     if (!entries.has(key)) entries.set(key, {previous:node.style.getPropertyValue(key), priority:node.style.getPropertyPriority(key), owned:null});
-    const item = entries.get(key); item.owned = String(value);
+    const item = entries.get(key); item.owned = String(value); item.generation = this.generation;
     if (node.style.getPropertyValue(key) !== item.owned) node.style.setProperty(key,item.owned);
   }
-  restore() {
-    for (const [node, entries] of this.items) for (const [key, {previous, owned}] of entries) {
-      if (node.getAttribute(key) !== owned) continue;
-      if (previous === null) node.removeAttribute(key); else node.setAttribute(key, previous);
+  reconcile() {
+    for (const [node, entries] of this.items) {
+      for (const [key, {previous, owned, generation}] of entries) {
+        if (generation === this.generation) continue;
+        entries.delete(key);
+        if (node.getAttribute(key) !== owned) continue;
+        if (previous === null) node.removeAttribute(key); else node.setAttribute(key, previous);
+      }
+      if (!entries.size) this.items.delete(node);
     }
-    this.items.clear();
-    for (const [node, entries] of this.styles) for (const [key, {previous, priority, owned}] of entries) {
-      if (node.style.getPropertyValue(key) !== owned || node.style.getPropertyPriority(key)) continue;
-      if (previous) node.style.setProperty(key,previous,priority); else node.style.removeProperty(key);
+    for (const [node, entries] of this.styles) {
+      for (const [key, {previous, priority, owned, generation}] of entries) {
+        if (generation === this.generation) continue;
+        entries.delete(key);
+        if (node.style.getPropertyValue(key) !== owned || node.style.getPropertyPriority(key)) continue;
+        if (previous) node.style.setProperty(key,previous,priority); else node.style.removeProperty(key);
+      }
+      if (!entries.size) this.styles.delete(node);
     }
-    this.styles.clear();
   }
+  restore() { this.begin(); this.reconcile(); }
 }
 
 export class NativeDom {
-  constructor(document, selectors = {}) { this.selectors = {...SELECTORS, ...selectors}; this.doc = document; this.journal = new MutationJournal(); this.homeJournal = new MutationJournal(); this.pickerJournal = new MutationJournal(); this.picker = null; this.nodes = {}; this.onChange = () => {}; }
-  active(element) {
-    if (!element || element.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+  constructor(document, selectors = {}) { this.selectors = {...SELECTORS, ...selectors}; this.doc = document; this.journal = new MutationJournal(); this.homeJournal = new MutationJournal(); this.pickerJournal = new MutationJournal(); this.picker = null; this.nodes = {}; this.accessibilityMasks = new WeakMap(); this.recoverySamples = []; this.onChange = () => {}; }
+  scan(work) {
+    if (this.scanStyles) return work();
+    this.scanStyles = new WeakMap();
+    try { return work(); } finally { this.scanStyles = null; }
+  }
+  observeAccessibilityMasks(records) {
+    // Native hideOthers marks a temporarily excluded branch before setting its
+    // accessibility attribute. Remember the pre-mask value from the same batch:
+    // an already-hidden retained route must never become a second active page.
+    const attributes = {'data-aria-hidden':'aria-hidden', 'data-inert-ed':'inert'};
+    const changes = new Map();
+    for (const record of records) if (record.type === 'attributes' && attributes[record.attributeName]) {
+      if (!changes.has(record.target)) changes.set(record.target, new Map());
+      const changed = changes.get(record.target);
+      if (!changed.has(record.attributeName)) changed.set(record.attributeName, record.oldValue);
+    }
+    for (const [node, changed] of changes) {
+      const state = this.accessibilityMasks.get(node) ?? {};
+      for (const [marker, previous] of changed) {
+        const attribute = attributes[marker];
+        if (node.getAttribute(marker) !== 'true') {delete state[attribute]; continue;}
+        if (previous === 'true' && attribute in state) continue;
+        const first = records.find(r => r.target === node && r.type === 'attributes' && r.attributeName === attribute);
+        const value = first ? first.oldValue : node.getAttribute(attribute);
+        state[attribute] = attribute === 'inert' ? value !== null : value === 'true';
+      }
+      if (Object.keys(state).length) this.accessibilityMasks.set(node,state);
+      else this.accessibilityMasks.delete(node);
+    }
+  }
+  semanticallyHidden(element) {
+    for (let node = element?.closest('[inert], [aria-hidden="true"]'); node; node = node.parentElement?.closest('[inert], [aria-hidden="true"]')) {
+      const before = this.accessibilityMasks.get(node);
+      if (node.hasAttribute('inert') && !(node.getAttribute('data-inert-ed') === 'true' && before?.inert === false)) return true;
+      if (node.getAttribute('aria-hidden') === 'true' && !(node.getAttribute('data-aria-hidden') === 'true' && before?.['aria-hidden'] === false)) return true;
+    }
+    return false;
+  }
+  active(element, paintOnly = false) {
+    if (!element || element.closest('[hidden]') || (!paintOnly && this.semanticallyHidden(element))) return false;
     // React can retain previous routes using CSS rather than HTML hidden.
     // Our own invisible replacement heading must still be discoverable.
     const replaced = element.closest('[data-aw-original-hero], [data-aw-original-home-icon]');
     for (let node = element; node; node = node.parentElement) {
-      const style = this.doc.defaultView.getComputedStyle(node);
+      let style = this.scanStyles?.get(node);
+      if (!style) {style = this.doc.defaultView.getComputedStyle(node); this.scanStyles?.set(node,style);}
       const themeHidden = replaced && (node === replaced || replaced.contains(node));
       if (style.display === 'none' || style.contentVisibility === 'hidden' || (!themeHidden && style.visibility === 'hidden')) return false;
     }
@@ -194,16 +246,19 @@ export class NativeDom {
     // this marker. Unknown home variants retain the existing welcome layout.
     return hero?.getAttribute('data-feature') === 'game-source' ? 'work' : null;
   }
-  find() {
+  find() { return this.scan(() => this.findNodes()); }
+  findNodes() {
     const mains = [...this.doc.querySelectorAll(this.selectors.main)].filter(e => this.active(e));
     const main = mains.length === 1 ? mains[0] : null;
-    const roots = main ? [...main.querySelectorAll(this.selectors.composer)].filter(e => this.active(e)) : [];
+    const roots = main ? [...main.querySelectorAll(this.selectors.composer)].filter(e => this.active(e,true) && !this.semanticallyHidden(e.parentElement)) : [];
     const candidates = roots.filter(e => !roots.some(parent => parent !== e && parent.contains(e)));
     // The shell contains both the main chat and temporary right-panel chats.
     // Deduplicate nested native composer wrappers, then bind each real editor.
     const composers = candidates.map(composer => {
-      const surface = [...composer.querySelectorAll(this.selectors.surface)].find(e => this.active(e)) ?? null;
-      const input = surface ? [...surface.querySelectorAll(this.selectors.input)].find(e => this.active(e)) ?? null : null;
+      const surface = [...composer.querySelectorAll(this.selectors.surface)].find(e => this.active(e,true)) ?? null;
+      // Paint belongs to the native surface, even while its known editor is
+      // inert / aria-hidden during submit or an input-mode transition.
+      const input = surface?.querySelector(this.selectors.input) ?? null;
       const sidePanel = composer.closest(this.selectors.sidePanel);
       const contentRoot = sidePanel ?? composer.closest(this.selectors.mainContent) ?? main;
       const railScope = composer.closest(this.selectors.homeComposer) ?? composer;
@@ -237,26 +292,54 @@ export class NativeDom {
       while (candidate && candidate !== main && this.doc.defaultView.getComputedStyle(candidate).display === 'contents') candidate = candidate.parentElement;
       if (candidate && candidate !== main && !candidate.contains(hero) && !candidate.querySelector(this.selectors.modeToggle)) dockRoot = candidate;
     }
-    const sidebarCandidates = [...this.doc.querySelectorAll(this.selectors.sidebar)].filter(e => !e.closest('[data-sidebar-collapsed]') && this.active(e));
+    const peeks = this.selectors.sidebarPeek ? [...this.doc.querySelectorAll(this.selectors.sidebarPeek)]
+      .filter(e=>this.active(e,true)).map(root=>({root,content:root.matches(this.selectors.sidebarPeekContent) ? root : root.querySelector(this.selectors.sidebarPeekContent)})).filter(p=>p.content).filter((p,i,all)=>!all.some((other,j)=>j!==i && other.root!==p.root && other.root.contains(p.root))) : [];
+    // Paint the peeking surface through its enter/exit animation as well. Its
+    // collapsed/inert flags govern native input, not the still-visible paint.
+    const sidebarCandidates = [...this.doc.querySelectorAll(this.selectors.sidebar)].filter(e => !e.closest('[data-sidebar-collapsed]') && !peeks.some(p=>p.root.contains(e)) && this.active(e));
+    const menus = this.selectors.menuSurface ? [...this.doc.querySelectorAll(this.selectors.menuSurface)].filter(e=>this.active(e)) : [];
+    const pageHeaders = main && this.selectors.pageHeader ? [...main.querySelectorAll(this.selectors.pageHeader)].filter(e=>this.active(e)) : [];
     const sidebar = sidebarCandidates.filter(e => !sidebarCandidates.some(parent => parent !== e && parent.contains(e)));
-    return {main, contentRoot, composers, composer, surface, input, hero, projectTrigger, isHome, homeMode:isHome ? this.homeMode(hero) : null, sidebar, rails, dockRoot};
+    // Native shell paint can be a pseudo-element on a layout container. Bind
+    // only the version-pinned direct shell wrapper; keep its controls/layout.
+    // The newer framed workspace paints a sibling behind main, not an ancestor
+    // of any composer. Scope this decoration to the active main's workspace.
+    const workspace = main && this.selectors.shellWorkspace ? main.closest(this.selectors.shellWorkspace) : null;
+    const workspaceBackdrops = workspace && this.selectors.workspaceBackdrop ? [...workspace.querySelectorAll(this.selectors.workspaceBackdrop)] : [];
+    const shellBackdrops = main && this.selectors.shellBackdrop ? [...main.querySelectorAll(this.selectors.shellBackdrop)] : [];
+    const chromeBackdrops = main ? [...main.querySelectorAll(this.selectors.chromeBackdrop)] : [];
+    const mainBorderClip = main && this.selectors.mainBorderClip && main.matches(this.selectors.mainBorderClip) ? main : null;
+    return {main, mainBorderClip, contentRoot, composers, composer, surface, input, hero, projectTrigger, isHome, homeMode:isHome ? this.homeMode(hero) : null, sidebar, peeks, menus, pageHeaders, workspace, workspaceBackdrops, shellBackdrops, chromeBackdrops, rails, dockRoot};
   }
-  attach() {
+  attach() { return this.scan(() => this.bindNodes()); }
+  bindNodes() {
     const nodes = this.find();
     const primaryChanged = nodes.main !== this.nodes.main || nodes.contentRoot !== this.nodes.contentRoot || nodes.hero !== this.nodes.hero || nodes.composer !== this.nodes.composer || nodes.dockRoot !== this.nodes.dockRoot || nodes.projectTrigger !== this.nodes.projectTrigger || nodes.isHome !== this.nodes.isHome;
-    const bindings = n => (n.composers ?? []).flatMap(c => [c.composer,c.surface,c.input,c.contentRoot,c.footer,...c.rails]);
-    const previous = bindings(this.nodes), current = bindings(nodes);
     if (primaryChanged) {this.resetProjectPicker(); this.homeJournal.restore();}
-    if (primaryChanged || previous.length !== current.length || current.some((node,i) => node !== previous[i])) this.journal.restore();
+    // Reconcile ownership after the complete pass. Replacing one input or
+    // opening a peek must not tear down every unchanged glass layer.
+    this.journal.begin();
     this.nodes = nodes;
-    if (!nodes.main) return nodes;
+    for (const {root,content} of nodes.peeks) {
+      this.journal.attr(root,'data-aw-peek-root','');
+      this.journal.attr(content,'data-aw-sidebar','');
+      this.journal.attr(content,'data-aw-peek-content','');
+      for (let node=content.parentElement; node && root.contains(node); node=node.parentElement) this.journal.attr(node,'data-aw-clear','');
+    }
+    for (const menu of nodes.menus) this.journal.attr(menu,'data-aw-menu','');
+    if (!nodes.main) {this.journal.reconcile(); this.rememberLayoutPaths(nodes); return nodes;}
     this.journal.attr(nodes.main, 'data-aw-main', '');
-    this.journal.attr(nodes.main, 'data-aw-page', nodes.isHome ? 'home' : nodes.composers.length ? 'conversation' : 'other');
+    if (nodes.mainBorderClip) this.journal.attr(nodes.mainBorderClip, 'data-aw-main-border-clip', '');
+    this.journal.attr(nodes.main, 'data-aw-page', nodes.isHome ? 'home' : (nodes.composers.length || [...nodes.main.querySelectorAll(this.selectors.transcript)].some(node=>this.active(node))) ? 'conversation' : 'other');
     for (let node = nodes.main; node && node !== this.doc.documentElement; node = node.parentElement) this.journal.attr(node, 'data-aw-clear', '');
     for (const sidebar of nodes.sidebar) {
       this.journal.attr(sidebar, 'data-aw-sidebar', '');
       // Native sidebar wrappers also carry opaque surfaces.
       for (let n = sidebar.parentElement, depth = 0; n && depth < 3 && !n.contains(nodes.main); n = n.parentElement, depth++) this.journal.attr(n, 'data-aw-clear', '');
+    }
+    for (const header of nodes.pageHeaders) {
+      this.journal.attr(header,'data-aw-page-header','');
+      for (let node=header.parentElement; node && nodes.main.contains(node); node=node.parentElement) this.journal.attr(node,'data-aw-clear','');
     }
     for (const chat of nodes.composers) {
       this.journal.attr(chat.surface, 'data-aw-composer', '');
@@ -272,10 +355,12 @@ export class NativeDom {
       // A homepage has no main conversation tint: give its side chat its own.
       if (nodes.isHome && chat.sidePanel) this.journal.attr(chat.sidePanel, 'data-aw-page', 'conversation');
     }
-    for (const backdrop of nodes.main.querySelectorAll(this.selectors.chromeBackdrop)) this.journal.attr(backdrop, 'data-aw-native-backdrop', '');
+    for (const backdrop of nodes.workspaceBackdrops) this.journal.attr(backdrop, 'data-aw-workspace-backdrop', '');
+    for (const backdrop of nodes.shellBackdrops) this.journal.attr(backdrop, 'data-aw-shell-backdrop', '');
+    for (const backdrop of nodes.chromeBackdrops) this.journal.attr(backdrop, 'data-aw-native-backdrop', '');
     // Transcript and composer are separate branches. Clear layout containers,
     // then apply each identified content type's palette without rewriting it.
-    for (const transcript of nodes.main.querySelectorAll('[data-thread-user-message-navigation-content]')) {
+    for (const transcript of nodes.main.querySelectorAll(this.selectors.transcript)) {
       if (!this.active(transcript)) continue;
       for (let node = transcript; node && nodes.main.contains(node); node = node.parentElement) this.journal.attr(node, 'data-aw-clear', '');
     }
@@ -283,7 +368,24 @@ export class NativeDom {
     for (const bubble of nodes.main.querySelectorAll(this.selectors.userMessageBubble)) this.journal.attr(bubble,'data-aw-user-message','');
     for (const code of nodes.main.querySelectorAll(this.selectors.codeSurface)) this.journal.attr(code,'data-aw-code','');
     for (const visual of nodes.main.querySelectorAll(this.selectors.visualSurface)) this.journal.attr(visual,'data-aw-visual','');
+    this.journal.reconcile(); this.rememberLayoutPaths(nodes);
     return nodes;
+  }
+  rememberLayoutPaths(nodes) {
+    this.layoutPaths = new Set();
+    const anchors=[nodes.main,nodes.hero,nodes.projectTrigger,...nodes.composers.flatMap(c=>[c.input,...c.rails]),...nodes.sidebar,...nodes.peeks.map(p=>p.content),...nodes.menus,...nodes.pageHeaders];
+    for (const anchor of anchors) for(let node=anchor;node;node=node.parentElement)this.layoutPaths.add(node);
+  }
+  affectsBindings(record) {
+    const target=record.target.nodeType===1 ? record.target : record.target.parentElement;
+    if (!target) return false;
+    if (this.picker || this.nodes.hero?.contains(target) || this.nodes.projectTrigger?.contains(target)) return true;
+    // A selection tooltip or hover row can update on every mouse movement.
+    // Only structural/theme surfaces and their layout ancestors need a scan.
+    const selectors=this.bindingSelector ??= ['main','mainContent','sidePanel','sidebar','hero','composer','surface','input','composerRail','transcript','writingSurface','userMessageBubble','codeSurface','visualSurface','chromeBackdrop','menuSurface','sidebarPeek','sidebarPeekContent','pageHeader','shellWorkspace','shellBackdrop','workspaceBackdrop'].map(key=>this.selectors[key]?.replace(/^:scope\s*>\s*/, '')).filter(Boolean).join(',');
+    const containsSurface=node=>node.nodeType===1 && (node.matches(selectors) || node.querySelector(selectors));
+    if(record.type==='childList') return [...record.addedNodes,...record.removedNodes].some(node=>this.journal.items.has(node) || containsSurface(node));
+    return this.journal.items.has(target) || this.layoutPaths?.has(target) || containsSurface(target);
   }
   enhanceHome(enabled) {
     const n = this.nodes;
@@ -295,10 +397,46 @@ export class NativeDom {
     for (const e of n.contentRoot.querySelectorAll('[data-home-ambient-suggestions]')) this.homeJournal.attr(e, 'data-aw-original-suggestions', '');
     this.homeJournal.attr(n.main, 'data-aw-home', '');
   }
-  contentBounds() {
-    const shell = this.nodes.main?.getBoundingClientRect();
+  layoutContainers(nodes = this.nodes) {
+    const containers = new Set();
+    if (!nodes.main) return [];
+    for (const chat of nodes.composers ?? []) {
+      // Only the ancestor path shared by the native composer/layout. Never
+      // traverse into editor text, code blocks, tables, tab strips or previews.
+      for (let node = chat.composer.parentElement; node && nodes.main.contains(node); node = node.parentElement) containers.add(node);
+    }
+    return [...containers];
+  }
+  windowLayout(nodes = this.nodes) {
+    const win = this.doc.defaultView;
+    const rect = node => {const r=node.getBoundingClientRect();return {left:r.left,top:r.top,width:r.width,height:r.height};};
+    return {hidden:this.doc.hidden,viewport:{width:win.innerWidth,height:win.innerHeight,devicePixelRatio:win.devicePixelRatio},containers:this.layoutContainers(nodes).slice(0,24).map(node=>{
+      const style=win.getComputedStyle(node);
+      return {tag:node.tagName,classes:String(node.className).slice(0,160),rect:rect(node),clientWidth:node.clientWidth,scrollWidth:node.scrollWidth,scrollLeft:node.scrollLeft,scrollTop:node.scrollTop,overflowX:style.overflowX,transform:style.transform,translate:style.translate,zoom:style.zoom};
+    })};
+  }
+  recoverWindowLayout(reason, pass) {
+    if (this.doc.hidden) return;
+    const nodes = this.find();
+    if (!nodes.main || !nodes.composers.length || nodes.main.getBoundingClientRect().width <= 0) return;
+    const before = this.windowLayout(nodes), corrected = [];
+    for (const node of this.layoutContainers(nodes)) {
+      const style = this.doc.defaultView.getComputedStyle(node);
+      // A non-scrolling outer shell can still be moved horizontally by focus
+      // restoration. Clear only that hidden overflow, preserving vertical read
+      // position and all intentional horizontal scrollers inside messages.
+      if (style.overflowX !== 'hidden' || node.clientWidth <= 0 || Math.abs(node.scrollLeft) < .5) continue;
+      const left = node.scrollLeft, top = node.scrollTop;
+      node.scrollLeft = 0;
+      corrected.push({tag:node.tagName,classes:String(node.className).slice(0,160),from:left,to:node.scrollLeft,verticalPreserved:node.scrollTop===top});
+    }
+    this.recoverySamples.push({at:Date.now(),reason,pass,before,corrected});
+    this.recoverySamples = this.recoverySamples.slice(-6);
+  }
+  contentBounds(nodes = this.nodes) {
+    const shell = nodes.main?.getBoundingClientRect();
     if (!shell) return null;
-    const pane = this.nodes.contentRoot?.getBoundingClientRect();
+    const pane = nodes.contentRoot?.getBoundingClientRect();
     // In split view the welcome card and project cards belong to the primary
     // content pane, not the full shell width occupied by the side chat.
     const main = pane?.width > 0 && pane?.height > 0 ? {left:Math.max(shell.left,pane.left),right:Math.min(shell.right,pane.right),top:Math.max(shell.top,pane.top),bottom:Math.min(shell.bottom,pane.bottom)} : shell;
@@ -365,7 +503,8 @@ export class NativeDom {
     const picker=this.picker;
     if (!picker) return;
     const {trigger,anchor}=picker, win=this.doc.defaultView;
-    if (!this.nodes.isHome || !trigger.isConnected || !anchor.isConnected || !this.active(anchor)) {this.resetProjectPicker(); return;}
+    // The anchor stays painted while native modal input exclusion is active.
+    if (!this.nodes.isHome || !trigger.isConnected || !anchor.isConnected || !this.active(anchor,true)) {this.resetProjectPicker(); return;}
     if (trigger.getAttribute('aria-expanded') !== 'true') {
       if (picker.opened) this.resetProjectPicker(true);
       return;
@@ -406,23 +545,47 @@ export class NativeDom {
       if (picker.anchor.isConnected && this.active(picker.anchor) && (this.doc.activeElement===picker.trigger || this.doc.activeElement===this.doc.body)) picker.anchor.focus({preventScroll:true});
     },0);
   }
+  postRoute(message) {
+    const win = this.doc.defaultView;
+    // Use the browser's same-window transport. Native validates event.source
+    // and event.origin; dispatchEvent(new MessageEvent(...)) supplies neither.
+    // Keep a concrete app origin scoped; only opaque origins need a wildcard.
+    const origin = win.location.origin;
+    win.postMessage(message, origin === 'null' ? '*' : origin);
+  }
   openThread(thread) {
     if (!thread?.threadId || !thread?.hostId) throw new Error('该对话暂不支持直接打开');
     if (thread.sourceKind === 'chatgpt') {
       // Same /g/:gizmoId/c/:conversationId path as the native route helper.
       const path = thread.projectId ? `/g/${encodeURIComponent(thread.projectId)}/c/${encodeURIComponent(thread.threadId)}` : `/c/${encodeURIComponent(thread.threadId)}`;
-      this.doc.defaultView.dispatchEvent(new this.doc.defaultView.MessageEvent('message', {data:{type:'navigate-to-route', path}}));
+      this.postRoute({type:'navigate-to-route', path});
       return;
     }
     const row = [...this.doc.querySelectorAll(`[${this.selectors.threadId}]`)].find(e => e.getAttribute(this.selectors.threadId) === thread.threadId && (e.getAttribute(this.selectors.threadHost) ?? 'local') === thread.hostId);
     if (row) { (row.querySelector('[data-interactive-row-link]') ?? row).click(); return; }
     // This is the same renderer notification consumed by the native router.
-    this.doc.defaultView.dispatchEvent(new this.doc.defaultView.MessageEvent('message', {data: {type: 'navigate-to-route', path: `/local/${encodeURIComponent(thread.threadId)}`, threadSelection: {kind: 'local', conversationId: thread.threadId, hostId: thread.hostId}}}));
+    this.postRoute({type: 'navigate-to-route', path: `/local/${encodeURIComponent(thread.threadId)}`, threadSelection: {kind: 'local', conversationId: thread.threadId, hostId: thread.hostId}});
+  }
+  peekBounds(nodes = this.nodes) {
+    return (nodes.peeks ?? []).flatMap(({content})=>{
+      const box=content.getBoundingClientRect(),style=this.doc.defaultView.getComputedStyle(content);
+      if (!this.active(content,true) || box.width<=0 || box.height<=0 || style.opacity==='0' || style.display==='none' || style.visibility==='hidden') return [];
+      return [{left:box.left,top:box.top,right:box.right,bottom:box.bottom,width:box.width,height:box.height}];
+    });
   }
   diagnose() {
     const n = this.nodes;
     const rect = e => {const r = e?.getBoundingClientRect(); return r ? {x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height)} : null;};
-    return {main: !!n.main, homepage: !!n.isHome, homeMode:n.homeMode ?? null, composer: !!n.composer, composerKind: n.composer?.tagName ?? null, surface: !!n.surface, editor: !!n.input, nativeProjectPicker: !!n.projectTrigger, sidebarCount: n.sidebar?.length ?? 0, recognizedComposers:n.composers?.length ?? 0, sideChatComposers:n.composers?.filter(c=>c.sidePanel).length ?? 0, composers:(n.composers ?? []).map(c=>({kind:c.sidePanel?'side-chat':'main',composerRect:rect(c.surface),editor:!!c.input,utilityRails:c.rails.length})), mainCandidates:this.doc.querySelectorAll(this.selectors.main).length, composerCandidates:this.doc.querySelectorAll(this.selectors.composer).length, mainRect: rect(n.main), composerRect: rect(n.surface), contentRect:this.contentBounds(), fullComposerRect:this.composerBounds(), dockOffset:n.dockRoot?.style.getPropertyValue('--aw-home-dock-y') ?? '', dockIncludesUtilityWrapper:!!n.dockRoot && n.dockRoot !== n.composer, decorativeLayers:n.main?.querySelectorAll('[data-aw-native-backdrop]').length ?? 0, footerBackdrops:n.main?.querySelectorAll('[data-aw-composer-footer]').length ?? 0, utilityRails:n.rails?.length ?? 0};
+    // Collect paint only on demand, without text, image URLs or editor contents.
+    const paint = (node,pseudo=null) => {if (pseudo && !this.doc.defaultView.CSS?.supports?.('backdrop-filter','blur(1px)')) return null; const style=this.doc.defaultView.getComputedStyle(node,pseudo);return {backgroundColor:style.backgroundColor,hasBackgroundImage:style.backgroundImage!=='none',backdropFilter:style.backdropFilter,clipPath:style.clipPath,overflow:style.overflow,filter:style.filter,opacity:style.opacity,maskImage:style.maskImage,willChange:style.willChange};};
+    const composerPaint = c => {
+      const ancestors=[];
+      for (let node=c.surface.parentElement;node && n.main?.contains(node);node=node.parentElement) ancestors.push({tag:node.tagName,...paint(node)});
+      return {kind:c.sidePanel?'side-chat':'main',surface:paint(c.surface),surfaceRect:rect(c.surface),editorRect:rect(c.input),ancestors};
+    };
+    const wallpaperGlass=[...this.doc.querySelectorAll('[data-aw-wallpaper-glass]')].map(node=>({kind:node.dataset.awWallpaperGlass,rect:rect(node),hidden:node.hidden,layers:[...node.children].slice(0,2).map(layer=>paint(layer))}));
+    const surfacePaint = {wallpaperGlass,main:n.main ? paint(n.main) : null,conversationBackdrops:[...this.doc.querySelectorAll('[data-aw-page="conversation"]')].map(node=>paint(node,'::before')),composers:(n.composers ?? []).map(composerPaint),workspaceBackdrops:(n.workspaceBackdrops ?? []).map(node=>paint(node)),sidebars:(n.sidebar ?? []).map(node=>paint(node)),peeks:(n.peeks ?? []).map(({content})=>({paint:paint(content),rect:rect(content),inert:content.hasAttribute('inert'),collapsed:content.hasAttribute('data-sidebar-collapsed')}))};
+    return {surfacePaint,workspaceBackdrops:n.workspaceBackdrops?.length ?? 0,shellBackdrops:n.shellBackdrops?.length ?? 0,peekSidebars:this.peekBounds(n),pageHeaders:n.pageHeaders?.length ?? 0,windowLayout:this.windowLayout(n),windowRecoveries:this.recoverySamples,main: !!n.main, homepage: !!n.isHome, homeMode:n.homeMode ?? null, composer: !!n.composer, composerKind: n.composer?.tagName ?? null, surface: !!n.surface, editor: !!n.input, nativeProjectPicker: !!n.projectTrigger, sidebarCount: n.sidebar?.length ?? 0, recognizedComposers:n.composers?.length ?? 0, sideChatComposers:n.composers?.filter(c=>c.sidePanel).length ?? 0, composers:(n.composers ?? []).map(c=>({kind:c.sidePanel?'side-chat':'main',composerRect:rect(c.surface),editor:!!c.input,utilityRails:c.rails.length})), mainCandidates:this.doc.querySelectorAll(this.selectors.main).length, composerCandidates:this.doc.querySelectorAll(this.selectors.composer).length, mainRect: rect(n.main), composerRect: rect(n.surface), contentRect:this.contentBounds(), fullComposerRect:this.composerBounds(), dockOffset:n.dockRoot?.style.getPropertyValue('--aw-home-dock-y') ?? '', dockIncludesUtilityWrapper:!!n.dockRoot && n.dockRoot !== n.composer, decorativeLayers:n.main?.querySelectorAll('[data-aw-native-backdrop]').length ?? 0, footerBackdrops:n.main?.querySelectorAll('[data-aw-composer-footer]').length ?? 0, utilityRails:n.rails?.length ?? 0};
   }
   dispose() { this.resetProjectPicker(); this.homeJournal.restore(); this.journal.restore(); }
 }

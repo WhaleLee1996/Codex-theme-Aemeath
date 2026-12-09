@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {JSDOM} from 'jsdom';
 import {NativeDom} from '../src/native.mjs';
-const {selectors}=JSON.parse(fs.readFileSync(new URL('../adapters/26.1111.21308.json',import.meta.url)));
+const {selectors}=JSON.parse(fs.readFileSync(new URL('../adapters/26.1111.71704.json',import.meta.url)));
 const editor=id=>`<div data-codex-composer-root id="${id}-composer"><div data-composer-surface-variant="default"><div data-composer-body><textarea id="${id}-editor">Unsent ${id} draft</textarea></div><button id="${id}-send">Send</button></div></div>`;
 const footer=(id,content=editor(id))=>`<div class="footer-A8ZvKV" id="${id}-footer"><div data-thread-scroll-footer="true"><div data-thread-composer-backdrop>${content}</div></div></div>`;
 const fixture=`<html><body>${footer('outside')}<main data-app-shell-main-surface="default"><div data-app-shell-focus-area="main">${footer('main')}${footer('empty','<button>Other control</button>')}<section class="footer-A8ZvKV" id="lookalike">Article</section></div><aside data-app-shell-focus-area="right-panel" id="side">${footer('side')}</aside></main></body></html>`;

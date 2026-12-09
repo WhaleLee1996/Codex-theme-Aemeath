@@ -1,5 +1,8 @@
 import {LIMITS} from './core.mjs';
 
+import {occlusionClip} from './occlusion.mjs';
+import {createCompanionDrag, clampEntryPoint, entryPointToFraction, entryFractionToPoint} from './companion-drag.mjs';
+
 export function createView(document, template, cssUrl, reference, actions) {
   const host = document.createElement('aemeath-wish-theme');
   host.id = 'aemeath-wish-theme';
@@ -11,38 +14,16 @@ export function createView(document, template, cssUrl, reference, actions) {
   shadow.append(fragment.content.cloneNode(true));
   const root = shadow.querySelector('#aw-ui');
   const $ = selector => root.querySelector(selector);
-  $('[data-setting="opacity"]').min = String(LIMITS.opacity[0]);
   const settings = $('.aw-settings');
+  // The same button paints the artwork and owns its rectangular hit area.
   const companion = $('.aw-companion');
-  // One element paints the artwork and owns the entire rectangular hit area.
-  // Real pointer events can still disagree with document hit tests; retain the
-  // bounded diagnostic below rather than treating DOM geometry as acceptance.
-  companion.id = 'aw-companion-entry';
-  companion.removeAttribute('data-tooltip');
-  companion.removeAttribute('data-tooltip-placement');
-  companion.removeAttribute('data-action');
-  companion.className = 'aw-companion';
-  const artwork = companion.querySelector('img');
-  companion.style.backgroundImage = `url("${artwork.getAttribute('src')}")`;
-  companion.replaceChildren();
-  companion.draggable = false;
-  const controlLayer = document.createElement('div'); controlLayer.className = 'aw-control-layer';
-  controlLayer.append(settings); root.append(controlLayer);
+  const controlLayer = $('.aw-control-layer');
   const entryStyle = document.createElement('link'); entryStyle.rel = 'stylesheet'; entryStyle.href = cssUrl.replace(/[^/]*$/, 'entry.css');
   let controlLayerMode = 'fallback', controlLayerError = null;
   let entryLayerMode = 'fallback', entryLayerError = null;
-  const title = settings.querySelector('header button'); title.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+  const title = settings.querySelector('header button');
   const themeOptions = $('.aw-theme-options');
-  const tabs = $('.aw-setting-tabs');
-  themeOptions.classList.add('aw-theme-picker');
-  themeOptions.setAttribute('aria-label','选择要使用和调整的主题');
-  settings.insertBefore(themeOptions,tabs);
-  const scopeLabel = document.createElement('p');scopeLabel.className='aw-setting-scope';scopeLabel.setAttribute('role','status');
-  settings.insertBefore(scopeLabel,tabs);
-  const generalTab = $('[data-tab="theme"]');generalTab.textContent='通用';tabs.append(generalTab);
-  $('#aw-theme-panel .aw-local-note').textContent='这些设置由全部主题共用。导入、导出包含各主题参数，背景文件夹保留本机选择。';
-  const glassNote = document.createElement('p');glassNote.className='aw-local-note';glassNote.textContent='不透明度为 0% 时底色完全透明；背景模糊仍可独立调整。';
-  $('#aw-glass-panel').append(glassNote);
+  const scopeLabel = $('.aw-setting-scope');
   for (const [id, theme] of Object.entries(reference.themes)) {
     const button = document.createElement('button');
     button.type = 'button'; button.className = 'aw-theme-option'; button.dataset.theme = id;
@@ -52,9 +33,6 @@ export function createView(document, template, cssUrl, reference, actions) {
     const note = document.createElement('span'); note.className = 'aw-theme-description'; note.textContent = theme.description;
     label.append(name, note); button.append(swatch, label); themeOptions.append(button);
   }
-  const management = document.createElement('div');
-  management.innerHTML = '<label class="aw-companion-control"><span>小爱入口大小<output data-output="companionSize"></output></span><input type="range" min="72" max="216" step="1" data-setting="companionSize" aria-label="小爱入口大小"/></label><label class="aw-enable"><input type="checkbox" data-setting="enabled"/>启用小爱主题</label><div class="aw-settings-actions"><button type="button" class="aw-small-button" data-action="export-settings">导出设置</button><button type="button" class="aw-small-button" data-action="import-settings">导入设置</button><button type="button" class="aw-small-button" data-action="diagnostics">保存诊断</button></div><button type="button" class="aw-small-button aw-exit-theme" data-action="exit-theme">退出主题</button>';
-  $('#aw-theme-panel').append(management);
   const state = {images: [], tab: 'background', theme:reference.sourceStartingState.theme, open: false, enabled: true, toastTimer: null, snapshot:null, projectError:null, pinSlot:null};
   const safely = fn => Promise.resolve().then(fn).catch(error => toast(error.message ?? String(error)));
   const picker = document.createElement('section'); picker.className = 'aw-pin-picker'; picker.hidden = true;
@@ -123,6 +101,7 @@ export function createView(document, template, cssUrl, reference, actions) {
   function setOpen(open) {
     if (open) closePinPicker(false);
     state.open = open; settings.hidden = !open;
+    renderCompanionPlacement();
     companion.setAttribute('aria-expanded', String(open));
     if (open) title.focus(); else companion.focus({preventScroll: true});
   }
@@ -146,6 +125,7 @@ export function createView(document, template, cssUrl, reference, actions) {
     if (button.dataset.tab) { selectTab(button.dataset.tab); return; }
     if (button.dataset.theme) {safely(() => actions.theme(button.dataset.theme)); return;}
     if (button.dataset.glowMode) {safely(() => actions.setting('glowMode', button.dataset.glowMode)); return;}
+    if (button.dataset.companionPosition) safely(() => actions.setting('companionPosition', button.dataset.companionPosition));
     const action = button.dataset.action;
     if (action === 'settings') toggleSettings();
     else if (action === 'exit-theme') {setOpen(false); safely(() => actions.setting('enabled', false));}
@@ -203,8 +183,9 @@ export function createView(document, template, cssUrl, reference, actions) {
       const value = config[input.dataset.setting];
       if (input.type === 'checkbox') input.checked = Boolean(value); else if (value !== undefined) input.value = String(value);
     }
-    const units = {duration:' 秒', breathPeriod:' 秒', dim:'%', opacity:'%', glow:'%', breathPeak:'%', cardBlur:' px', sidebarBlur:' px', haloBlur:' px', haloWidth:' px', companionSize:' px'};
+    const units = {duration:' 秒', breathPeriod:' 秒', dim:'%', opacity:'%', composerOpacity:'%', composerBlur:' px', glow:'%', breathPeak:'%', cardBlur:' px', sidebarBlur:' px', haloBlur:' px', haloWidth:' px', companionSize:' px'};
     for (const output of root.querySelectorAll('[data-output]')) output.textContent = `${config[output.dataset.output]}${units[output.dataset.output] ?? ''}`;
+    for (const button of root.querySelectorAll('[data-companion-position]')) button.setAttribute('aria-pressed', String(button.dataset.companionPosition === config.companionPosition));
     for (const button of root.querySelectorAll('[data-glow-mode]')) button.setAttribute('aria-pressed', String(button.dataset.glowMode === config.glowMode));
     for (const controls of root.querySelectorAll('[data-glow-controls]')) controls.hidden = controls.dataset.glowControls !== config.glowMode;
     $('.aw-motion-note').hidden = !reduced;
@@ -295,6 +276,8 @@ export function createView(document, template, cssUrl, reference, actions) {
     }
   }
   const pointerSamples = [];
+  let drag=null, covers=[];
+  let placement={left:null,bottom:34,point:null,width:144,height:171.2};
   function trackEntryPointer(event) {
     // Only entry interactions; no chat text, keys, or general mouse tracking.
     const box = companion.getBoundingClientRect();
@@ -303,6 +286,78 @@ export function createView(document, template, cssUrl, reference, actions) {
     if (pointerSamples.length > 12) pointerSamples.shift();
   }
   for (const type of ['pointerenter','pointerleave','pointerdown','click']) companion.addEventListener(type,trackEntryPointer);
+  const placeStyle = (node, key, value) => {if (node.style[key] !== value) node.style[key] = value;};
+  function paintFreeCompanion(point) {
+    const win=document.defaultView, {width,height}=placement;
+    const p=clampEntryPoint(point,win,width,height);
+    companion.dataset.position='free';
+    companion.dataset.tipSide=p.left+width/2<win.innerWidth/2 ? 'right' : 'left';
+    placeStyle(companion,'left',p.left+'px'); placeStyle(companion,'right','auto');
+    placeStyle(companion,'bottom',(win.innerHeight-p.top-height)+'px');
+    // A freely placed entry may be near the top. Use the roomier vertical
+    // side, and keep the settings panel within the viewport at either edge.
+    const above=p.top-24, below=win.innerHeight-p.top-height-24, onTop=above>=below;
+    const panelWidth=Math.min(308,Math.max(0,win.innerWidth-24));
+    placeStyle(settings,'left',Math.max(12,Math.min(p.left,win.innerWidth-panelWidth-12))+'px');
+    placeStyle(settings,'right','auto');
+    placeStyle(settings,'top',onTop ? 'auto' : (p.top+height+12)+'px');
+    placeStyle(settings,'bottom',onTop ? (win.innerHeight-p.top+12)+'px' : 'auto');
+    placeStyle(settings,'maxHeight',Math.max(0,onTop ? above : below)+'px');
+    placeStyle(settings,'maxWidth','calc(100dvw - 24px)');
+    occludeControls(covers);
+  }
+  function renderCompanionPlacement() {
+    const {left,bottom,point,width,height}=placement;
+    if (drag?.point || point) {
+      paintFreeCompanion(drag?.point ?? entryFractionToPoint(point,document.defaultView,width,height)); return;
+    }
+    // Preserve the original two anchors, including their panel and tip rules.
+    const side=left===null ? 'right' : 'left';
+    if(companion.dataset.position!==side)companion.dataset.position=side;
+    delete companion.dataset.tipSide;
+    for(const node of [companion,settings]) {
+      placeStyle(node,'left',left===null ? 'auto' : left+'px');
+      placeStyle(node,'right',left===null ? '16px' : 'auto');
+    }
+    placeStyle(settings,'top','auto');
+    placeStyle(companion,'bottom',bottom+'px');
+    placeStyle(settings,'bottom',`calc(${bottom+12}px + var(--aw-companion-height,171.2px))`);
+    placeStyle(settings,'maxHeight',`calc(100dvh - ${bottom+28}px - var(--aw-companion-height,171.2px))`);
+    placeStyle(settings,'maxWidth',`calc(100dvw - ${(left ?? 16)+16}px)`);
+    occludeControls(covers);
+  }
+  function placeCompanion(left=null,bottom=34,point=null,width=144) {
+    placement={left,bottom,point,width,height:width*107/90};
+    renderCompanionPlacement();
+  }
+  drag=createCompanionDrag(companion,{
+    preview:paintFreeCompanion,
+    commit(point) {
+      placement.point=entryPointToFraction(point,document.defaultView,placement.width,placement.height);
+      renderCompanionPlacement();
+      const savedPoint=placement.point;
+      safely(()=>actions.companionDrop(savedPoint));
+    },
+    restore:renderCompanionPlacement
+  });
+  function occludeControls(nextCovers) {
+    covers=nextCovers;
+    // The entry remains one untransformed top-layer button. A local clip keeps
+    // its artwork AND hit area behind a transient native sidebar.
+    for (const node of [companion,root.querySelector('.aw-pin-picker')].filter(Boolean)) {
+      const clip=occlusionClip(node.getBoundingClientRect(),covers,node===companion ? 0 : 32);
+      if (node.style.clipPath!==clip) node.style.clipPath=clip;
+      node.toggleAttribute('data-aw-occluded',!!clip);
+    }
+  }
+  function syncNativeModal() {
+    // Native menus keep surrounding content painted but exclude it from input.
+    // Our explicit pointer-events:auto controls must respect that exclusion too.
+    root.toggleAttribute('inert',!!host.closest('[aria-hidden="true"], [inert]'));
+    const blocked=!!companion.closest('[aria-hidden="true"], [inert]');
+    companion.disabled=blocked;
+    companion.toggleAttribute('data-aw-native-modal',blocked);
+  }
   function diagnoseCompanion() {
     const rect = companion.getBoundingClientRect();
     const bounds = r => ({x:r.x,y:r.y,width:r.width,height:r.height});
@@ -312,9 +367,9 @@ export function createView(document, template, cssUrl, reference, actions) {
         return {fraction,buttonHit:hit === companion || companion.contains(hit),hitTag:hit?.tagName??null};
       }) : null;
     const win = document.defaultView, css = win.getComputedStyle(companion);
-    return {mode:entryLayerMode,error:entryLayerError,coordinateSpace:'document',settingsLayer:controlLayerMode,settingsLayerError:controlLayerError,paint:'button-background',button:bounds(rect),image:null,hitSamples:samples,pointerSamples:[...pointerSamples],viewport:{width:win.innerWidth,height:win.innerHeight,devicePixelRatio:win.devicePixelRatio,visualScale:win.visualViewport?.scale??null},buttonZoom:css.zoom??null,appZoom:win.getComputedStyle(document.documentElement).getPropertyValue('--codex-window-zoom')};
+    return {mode:entryLayerMode,error:entryLayerError,coordinateSpace:'document',dragging:drag.active,position:companion.dataset.position??'right',settingsLayer:controlLayerMode,settingsLayerError:controlLayerError,paint:'button-background',occluded:companion.hasAttribute('data-aw-occluded'),button:bounds(rect),image:null,hitSamples:samples,pointerSamples:[...pointerSamples],viewport:{width:win.innerWidth,height:win.innerHeight,devicePixelRatio:win.devicePixelRatio,visualScale:win.visualViewport?.scale??null},buttonZoom:css.zoom??null,appZoom:win.getComputedStyle(document.documentElement).getPropertyValue('--codex-window-zoom')};
   }
-  function clipHomeCards(composer) {
+  function clipHomeCards(composer, covers = []) {
     // An ancestor clip-path creates a Backdrop Root: its glass descendants can
     // no longer sample the wallpaper. Clip each glass surface itself instead.
     // Its own backdrop is filtered first, and then its paint/hit area is cut.
@@ -328,8 +383,11 @@ export function createView(document, template, cssUrl, reference, actions) {
         // Include the existing shadow beyond the border box.
         clip = `path(evenodd, "M-32 -32H${box.width+32}V${box.height+32}H-32Z M${x+radius} ${y}H${right-radius}Q${right} ${y} ${right} ${y+radius}V${bottom-radius}Q${right} ${bottom} ${right-radius} ${bottom}H${x+radius}Q${x} ${bottom} ${x} ${bottom-radius}V${y+radius}Q${x} ${y} ${x+radius} ${y}Z")`;
       }
+      // During a sidebar peek, subtract both occluders as a union so overlapping
+      // cutouts cannot expose a card again. Normal composer corners stay rounded.
+      if (occlusionClip(box,covers)) clip=occlusionClip(box,composer ? [...covers,composer] : covers);
       if (card.style.clipPath !== clip) card.style.clipPath = clip;
     }
   }
-  return {host, root, companion, $, toast, renderConfig, renderBackgrounds, renderBackgroundPreview, renderProjects, setOpen, diagnoseCompanion, clipHomeCards, setHomeVisible(visible) {if (!visible) closePinPicker(false);}, dispose() {clearTimeout(state.toastTimer); document.removeEventListener('pointerdown',outsidePicker); document.defaultView.removeEventListener('resize',placePinPicker); if (controlLayerMode === 'top-layer') {try {controlLayer.hidePopover();} catch {}} if (entryLayerMode === 'top-layer') {try {companion.hidePopover();} catch {}} companion.remove(); entryStyle.remove(); host.remove();}};
+  return {host, root, companion, $, toast, renderConfig, renderBackgrounds, renderBackgroundPreview, renderProjects, setOpen, placeCompanion, occludeControls, syncNativeModal, diagnoseCompanion, clipHomeCards, setHomeVisible(visible) {if (!visible) closePinPicker(false);}, dispose() {drag.dispose();clearTimeout(state.toastTimer); document.removeEventListener('pointerdown',outsidePicker); document.defaultView.removeEventListener('resize',placePinPicker); if (controlLayerMode === 'top-layer') {try {controlLayer.hidePopover();} catch {}} if (entryLayerMode === 'top-layer') {try {companion.hidePopover();} catch {}} companion.remove(); entryStyle.remove(); host.remove();}};
 }

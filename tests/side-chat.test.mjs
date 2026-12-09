@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import {JSDOM} from 'jsdom';
 import {NativeDom} from '../src/native.mjs';
 import {motionFixture} from './motion-fixture.mjs';
-const compatibility=JSON.parse(fs.readFileSync(new URL('../adapters/26.1111.21308.json',import.meta.url)));
+const compatibility=JSON.parse(fs.readFileSync(new URL('../adapters/26.1111.71704.json',import.meta.url)));
 
 // Structural fixture from the pinned shell (961657) and local/side chat
 // (884779) modules. jsdom verifies ownership/lifecycle, not GPU rendering.

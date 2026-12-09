@@ -1,7 +1,9 @@
-export const CONFIG_VERSION = 7;
+export const CONFIG_VERSION = 8;
+// Theme snapshots became authoritative in v7, independently of later schema bumps.
+const PER_THEME_VERSION = 7;
 const PREVIOUS_THEME_KEYS = ['opacity', 'cardBlur', 'glow', 'glowMode', 'breathPeriod', 'breathPeak'];
-export const THEME_KEYS = [...PREVIOUS_THEME_KEYS, 'sidebarBlur', 'haloBlur', 'haloWidth', 'duration', 'dim', 'order', 'playing', 'wallpaperId'];
-export const LIMITS = { duration: [5, 120], dim: [0, 60], opacity: [0, 95], cardBlur: [0, 24], sidebarBlur: [0, 32], haloBlur: [0, 24], haloWidth: [8, 48], glow: [0, 100], welcomeWidth: [580, 880], companionSize: [72, 216], breathPeriod: [2, 12], breathPeak: [0, 100] };
+export const THEME_KEYS = [...PREVIOUS_THEME_KEYS, 'composerOpacity', 'composerBlur', 'sidebarBlur', 'haloBlur', 'haloWidth', 'duration', 'dim', 'order', 'playing', 'wallpaperId'];
+export const LIMITS = { duration: [5, 120], dim: [0, 60], opacity: [0, 95], cardBlur: [0, 24], composerOpacity: [0, 95], composerBlur: [0, 24], sidebarBlur: [0, 32], haloBlur: [0, 24], haloWidth: [8, 48], glow: [0, 100], welcomeWidth: [580, 880], companionSize: [72, 216], breathPeriod: [2, 12], breathPeak: [0, 100] };
 const plain = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 export function clone(value) { return JSON.parse(JSON.stringify(value)); }
 export function clamp(key, value) { return Math.min(LIMITS[key][1], Math.max(LIMITS[key][0], value)); }
@@ -13,6 +15,10 @@ function setPreference(target, key, value) {
   else if (key === 'wallpaperId' && (value === null || (typeof value === 'string' && value.length <= 600))) target[key] = value;
 }
 
+export function normalizeCompanionPoint(value) {
+  if (!plain(value) || !Number.isFinite(value.x) || !Number.isFinite(value.y)) return null;
+  return {x:Math.max(0,Math.min(1,value.x)),y:Math.max(0,Math.min(1,value.y))};
+}
 export function normalizeConfig(raw, reference, wallpaperIds) {
   const value = plain(raw) ? raw : {};
   const result = clone(reference.sourceStartingState);
@@ -21,6 +27,8 @@ export function normalizeConfig(raw, reference, wallpaperIds) {
   result.schemaVersion = CONFIG_VERSION;
   result.enabled = typeof value.enabled === 'boolean' ? value.enabled : true;
   result.companionSize = 144;
+  result.companionFreePosition = normalizeCompanionPoint(value.companionFreePosition);
+  result.companionPosition = value.companionPosition === 'free' && result.companionFreePosition ? 'free' : value.companionPosition === 'left' ? 'left' : 'right';
   const pins = Array.isArray(value.pinnedProjects) ? value.pinnedProjects : [];
   const seen = new Set();
   result.pinnedProjects = Array.from({length: 4}, (_, i) => {
@@ -40,11 +48,17 @@ export function normalizeConfig(raw, reference, wallpaperIds) {
       setPreference(prefs,key,startingPreferences?.[name]?.[key] ?? themes[name].defaults[key] ?? result[key] ?? (key === 'wallpaperId' ? null : undefined));
       // Formerly shared settings start identically in every theme. Existing
       // per-theme glass/glow preferences must survive this migration intact.
-      if (!(value.schemaVersion >= CONFIG_VERSION) && !PREVIOUS_THEME_KEYS.includes(key)) setPreference(prefs,key,value[key]);
+      if (!(value.schemaVersion >= PER_THEME_VERSION) && !PREVIOUS_THEME_KEYS.includes(key)) setPreference(prefs,key,value[key]);
       setPreference(prefs,key,saved[key]);
       // v7 stores the independent theme values as the source of truth. Older
       // files kept the active theme's latest values at the top level.
-      if (name === result.theme && (!(value.schemaVersion >= CONFIG_VERSION) || !Object.hasOwn(saved,key))) setPreference(prefs,key,value[key]);
+      if (name === result.theme && (!(value.schemaVersion >= PER_THEME_VERSION) || !Object.hasOwn(saved,key))) setPreference(prefs,key,value[key]);
+    }
+    // Up to v7 these controls were shared. Seed each theme from its resolved
+    // values, including zero, without copying the active theme into another.
+    if (!(value.schemaVersion >= 8)) {
+      prefs.composerOpacity = prefs.opacity;
+      prefs.composerBlur = prefs.cardBlur;
     }
     result.themeAdjustments[name] = prefs;
   }
@@ -103,10 +117,7 @@ export function projectFilter(project, memberships = {}) {
   }
   return {cwdValues: project.roots, cwdPrefixes: project.roots, includeThreadIds, excludeThreadIds: [...new Set(excludeThreadIds)]};
 }
-export function rankProjects(projects) {
-  const recency = p => p.threads?.[0]?.sourceRecencyAt ?? p.threads?.[0]?.sourceUpdatedAt ?? 0;
-  return [...projects].sort((a, b) => recency(b) - recency(a) || a.id.localeCompare(b.id)).slice(0, 4);
-}
+
 export function mergeThreads(previous, incoming) {
   return [...new Map([...previous, ...incoming].filter(x => typeof x.threadId === 'string').map(x => [`${x.sourceKind ?? 'local'}\0${x.hostId}\0${x.threadId}`, x])).values()].sort((a, b) => (b.sourceRecencyAt ?? b.sourceUpdatedAt ?? 0) - (a.sourceRecencyAt ?? a.sourceUpdatedAt ?? 0) || a.threadId.localeCompare(b.threadId));
 }

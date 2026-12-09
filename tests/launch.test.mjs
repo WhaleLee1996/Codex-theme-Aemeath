@@ -113,3 +113,14 @@ test('relative runtime manifests work after a real project rename, without depen
     assert.throws(()=>resolveRuntime(after,{runtime}),/路径/);
   }
 });
+
+
+test('an official installation update retains the pinned client only with a matching profile compatibility witness',t=>{
+ const f=fixture(t);
+ const changed={...f.probe,packages:[{...f.probe.packages[0],version:'2.0'}]};
+ assert.equal(launchProblems(f.plan,f.settings,changed).length,1);
+ assert.deepEqual(launchProblems(f.plan,f.settings,{...changed,profileCompatibility:{compatible:true,appVersion:'1'}}),[]);
+ assert.equal(launchProblems(f.plan,f.settings,{...changed,profileCompatibility:{compatible:true,appVersion:'2'}}).length,1);
+ assert.equal(launchProblems(f.plan,f.settings,{...changed,profileCompatibility:{compatible:false,appVersion:'1'}}).length,1);
+ assert.equal(launchProblems(f.plan,f.settings,{...changed,profileCompatibility:{compatible:true,appVersion:'1'},processes:[{path:f.plan.executable}]}).length,1);
+});

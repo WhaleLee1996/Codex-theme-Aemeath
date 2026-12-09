@@ -1,0 +1,11 @@
+// Build, check, test and sign in one repeatable pipeline. Signing is refused if
+// any production input changes after this verification. No personal files ship.
+import fs from 'node:fs';import path from 'node:path';import crypto from 'node:crypto';import {spawnSync} from 'node:child_process';import {fileURLToPath} from 'node:url';import {allowed} from './bootstrap.mjs';
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),folder=path.join(root,'diagnostics/automation-0.3.0');fs.mkdirSync(folder,{recursive:true});
+function run(exe,args,name){const r=spawnSync(exe,args,{cwd:root,windowsHide:true,encoding:'utf8',env:{...process.env,PYTHONIOENCODING:'utf-8'},timeout:600000,maxBuffer:10_000_000});fs.writeFileSync(path.join(folder,name+'.log'),(r.stdout??'')+(r.stderr??''));if(r.error||r.status!==0)throw Error(name+' failed: '+(r.stderr??r.error?.message??'').slice(-2000));console.log(name+' passed');return (r.stdout??'')+(r.stderr??'');}
+run(process.execPath,['scripts/build.mjs'],'build');run(process.execPath,['scripts/check.mjs'],'syntax');
+const js=run(process.execPath,['--test','tests/*.test.mjs'],'javascript-tests');const py=run('python',['-B','-m','unittest','discover','-s','tests','-p','test_*.py'],'python-tests');
+const productionFiles={};for(const folder of ['scripts','src','adapters','dist'])for(const n of fs.readdirSync(path.join(root,folder))){const name=folder+'/'+n;if(allowed(name))productionFiles[name]=crypto.createHash('sha256').update(fs.readFileSync(path.join(root,name))).digest('hex');}
+for(const name of ['package.json','package-lock.json'])productionFiles[name]=crypto.createHash('sha256').update(fs.readFileSync(path.join(root,name))).digest('hex');
+const report={verifiedAt:new Date().toISOString(),javascriptTests:Number(/(?:tests\s+)(\d+)/.exec(js)?.[1]??0),pythonTests:Number(/Ran (\d+) tests/.exec(py)?.[1]??0),productionFiles,nativeWindowAcceptance:false};fs.mkdirSync(path.join(root,'updates'),{recursive:true});fs.writeFileSync(path.join(root,'updates/release-verification.json'),JSON.stringify(report,null,2)+'\n');
+console.log(JSON.stringify({javascriptTests:report.javascriptTests,pythonTests:report.pythonTests}));run(process.execPath,['scripts/release-update.mjs'],'signed-releases');

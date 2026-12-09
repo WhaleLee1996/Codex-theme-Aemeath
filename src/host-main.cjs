@@ -5,9 +5,8 @@ const {createStorage, inside} = require('./host-storage.cjs');
 const {createBackgrounds} = require('./host-backgrounds.cjs');
 
 // Packaged roots and assets are relative to the actual runtime, not its build location.
-// Legacy absolute configuration remains supported for fixtures and older bundles.
 function resolveConfiguration(configuration, resourcesPath = process.resourcesPath) {
-  if (configuration.pathMode !== 'runtime-relative') return configuration;
+  if (configuration?.pathMode !== 'runtime-relative') throw new Error('不支持的主题路径配置；请重新构建运行副本');
   if (typeof resourcesPath !== 'string' || !path.isAbsolute(resourcesPath)) throw new Error('无法定位主题运行目录');
   const runtime = path.dirname(resourcesPath);
   const root = path.resolve(runtime, configuration.workspaceRoot);
@@ -21,10 +20,15 @@ function resolveConfiguration(configuration, resourcesPath = process.resourcesPa
   return {...configuration, workspaceRoot:root, runtimeRoot:runtime, assets};
 }
 
-function install({ipcMain, dialog, app, shell, BrowserWindow}, configuration) {
-  configuration = resolveConfiguration(configuration);
+function install({ipcMain, dialog, app, shell, BrowserWindow}, configuration, resourcesPath = process.resourcesPath) {
+  configuration = resolveConfiguration(configuration, resourcesPath);
   const root = path.resolve(configuration.workspaceRoot);
   const storage = createStorage(root);
+  const startupProbe = process.env.AEMEATH_STARTUP_PROBE === '1';
+  if (startupProbe) {
+    app.on('browser-window-created', (_event, window) => {window.hide();window.on('show', () => window.hide());});
+    setTimeout(() => app.quit(), 45000).unref();
+  }
   const backgrounds = createBackgrounds(root, configuration.assets, storage.writeAtomic, configuration.themeIds);
   const bundled = path.resolve(configuration.runtimeRoot);
   function assertSender(event) {
@@ -35,8 +39,34 @@ function install({ipcMain, dialog, app, shell, BrowserWindow}, configuration) {
     if (!isApp && !isLocal) throw new Error('主题接口不接受外部页面');
   }
   function handle(name, fn) {ipcMain.handle('aemeath-wish:' + name, async (event, ...args) => {assertSender(event); return fn(...args);});}
+  function openMaintenance(script, extra = []) {
+    const {spawn} = require('node:child_process');
+    const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
+    const child = spawn(powershell, ['-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',path.join(root,'scripts',script),...extra], {cwd:root,detached:true,stdio:'ignore',windowsHide:true});
+    child.on('error', error => console.warn('[Aemeath Wish] Update window:', error.message));
+    child.unref();
+  }
+  handle('open-updates', () => {openMaintenance('update-window.ps1'); return {opened:true};});
+  handle('runtime-ready', () => {
+    const token = process.env.AEMEATH_LAUNCH_TOKEN;
+    if (!token || !/^[a-f0-9-]{36}$/.test(token)) return {recorded:false};
+    storage.writeAtomic(path.join(root,'updates/health.json'), {token,themeVersion:configuration.themeVersion,appVersion:app.getVersion(),recordedAt:Date.now(),probe:startupProbe});
+    if (startupProbe) setTimeout(() => app.quit(), 350).unref();
+    return {recorded:true};
+  });
+  handle('restart-update', async () => {
+    const status = JSON.parse(fs.readFileSync(path.join(root,'updates/state.json'),'utf8'));
+    const nativeStatus = fs.existsSync(path.join(root,'updates/native-state.json')) ? JSON.parse(fs.readFileSync(path.join(root,'updates/native-state.json'),'utf8')) : {};
+    if (status.phase !== 'prepared' && nativeStatus.phase !== 'prepared') throw new Error('请先在更新与恢复中准备更新');
+    const answer = await dialog.showMessageBox({type:'question',title:'重启小爱',message:'请确认已保存需要保留的内容。',detail:'Codex 将正常退出，更新完成后重新打开；若退出被取消，更新会继续等待。',buttons:['保存好了，重启','取消'],defaultId:1,cancelId:1});
+    if (answer.response !== 0) return {restarting:false};
+    const mode = process.env.CODEX_HOME && path.resolve(process.env.CODEX_HOME) === path.join(root,'profiles','codex') ? 'isolated' : 'original';
+    openMaintenance('launch-window.ps1',['-LaunchMode',mode,'-WaitForExit']);
+    app.quit();
+    return {restarting:true};
+  });
   handle('read-settings', () => ({...storage.readConfig(), disabled:process.env.AEMEATH_WISH_DISABLE === '1'}));
-  handle('save-settings', value => storage.saveConfig(value));
+  handle('save-settings', value => startupProbe ? {saved:false,probe:true} : storage.saveConfig(value));
   handle('get-backgrounds', theme => backgrounds.list(theme));
   handle('read-image', (id, revision, theme) => backgrounds.read(String(id),String(revision),theme));
   handle('choose-background-folder', async theme => {

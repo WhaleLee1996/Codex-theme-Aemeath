@@ -4,14 +4,14 @@ import {createWallpaperPlayer} from '../dist/wallpaper-player.mjs';
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 const payload={bytes:new Uint8Array([1,2,3]),mime:'image/png'};
 function scene(read=async()=>payload) {
-  const live=new Set(),timers=new Map(),displayed=[],errors=[];let id=0,peak=0;
-  const win={Blob,URL:{createObjectURL(){const url='blob:test-'+(++id);live.add(url);peak=Math.max(peak,live.size);return url;},revokeObjectURL:url=>{assert.ok(live.delete(url),'release exactly once');}},
+  const live=new Set(),timers=new Map(),displayed=[],errors=[];let mirrored=[];let id=0,peak=0;
+  const win={Blob,URL:{createObjectURL(){const url='blob:test-'+(++id);live.add(url);peak=Math.max(peak,live.size);return url;},revokeObjectURL:url=>{assert.ok(!mirrored.some(layer=>layer.url===url),'glass releases before URL revoke');assert.ok(live.delete(url),'release exactly once');}},
     setTimeout:(fn,delay)=>{timers.set(++id,{fn,delay});return id;},clearTimeout:id=>timers.delete(id),
-    Image:class{set src(value){this.value=value;if(value)queueMicrotask(()=>{if(this.value===value)this.onload?.();});}}
+    Image:class{naturalWidth=1700;naturalHeight=1000;set src(value){this.value=value;if(value)queueMicrotask(()=>{if(this.value===value)this.onload?.();});}}
   };
   const layers=[{style:{}},{style:{}}];
-  const player=createWallpaperPlayer({win,layers,read,reduced:()=>false,onDisplay:(asset,url)=>displayed.push({asset,url}),onError:(error,asset)=>errors.push({error,asset})});
-  return {player,live,displayed,errors,layers,peak:()=>peak,finishFade(){for(const [id,timer]of timers)if(timer.delay<1000){timers.delete(id);timer.fn();}}};
+  const player=createWallpaperPlayer({win,layers,read,reduced:()=>false,onLayers:layers=>{mirrored=layers;},onDisplay:(asset,url)=>displayed.push({asset,url}),onError:(error,asset)=>errors.push({error,asset})});
+  return {player,live,displayed,errors,layers,mirrored:()=>mirrored,peak:()=>peak,finishFade(){for(const [id,timer]of timers)if(timer.delay<1000){timers.delete(id);timer.fn();}}};
 }
 
 test('240 backgrounds keep at most two Blob URLs and release all retired images',async()=>{
@@ -49,4 +49,10 @@ test('clearing for another theme releases visible images and rejects the prior t
   state.player.show({id:'new-theme',revision:'1'});resolveLate(payload);await flush();
   assert.equal(state.displayed.at(-1).asset.id,'new-theme');assert.equal(state.displayed.some(item=>item.asset?.id==='late'),false);assert.equal(state.live.size,1);
   state.player.dispose();assert.equal(state.live.size,0);
+});
+
+test('wallpaper glass shares decoded image dimensions and both fading slots without extra reads',async()=>{
+ const state=scene();state.player.show({id:'one'});await flush();state.player.show({id:'two'});await flush();
+ assert.equal(state.mirrored().filter(l=>l.url).length,2);assert.ok(state.mirrored().every(l=>l.size.width===1700&&l.size.height===1000&&l.duration==='700ms'));
+ state.player.clear();assert.ok(state.mirrored().every(l=>l.url===null));assert.equal(state.live.size,0);state.player.dispose();
 });

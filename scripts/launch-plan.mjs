@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {randomUUID} from 'node:crypto';
 
 export function parseLaunchArgs(args) {
   const options = {profile:null, native:false, check:false};
@@ -47,7 +48,7 @@ export function createLaunchPlan({root, manifest, stage, settings, options, env=
   const childEnv = {...env, CODEX_ELECTRON_USER_DATA_PATH:appData, CODEX_HOME:codexHome, TEMP:temp, TMP:temp};
   if (options.native) childEnv.AEMEATH_WISH_DISABLE = '1'; else delete childEnv.AEMEATH_WISH_DISABLE;
   return {
-    executable:path.join(runtime, 'ChatGPT.exe'), runtime, profileMode,
+    executable:path.join(runtime, 'ChatGPT.exe'), runtime, profileMode, appVersion:stage.appVersion,
     appData, browserData, codexHome, temp, themeDisabled:options.native,
     args:['--user-data-dir=' + browserData, '--enable-logging=stderr'], env:childEnv,
   };
@@ -60,7 +61,7 @@ export function launchProblems(plan, settings, probe) {
     const installed = probe.packages.find(p => p.name === 'OpenAI.Codex');
     if (!installed || installed.version !== original.msixVersion ||
         path.resolve(installed.installLocation, 'app').toLowerCase() !== path.resolve(original.installedApp).toLowerCase()) {
-      problems.push('原 Codex 的安装版本已改变或无法确认。请先更新主题适配，再复用原资料；现在仍可使用官方入口。');
+      if (probe.profileCompatibility?.compatible !== true || probe.profileCompatibility.appVersion !== plan.appVersion) problems.push('原 Codex 的安装版本已改变或无法确认。请先更新主题适配，再复用原资料；现在仍可使用官方入口。');
     }
   }
   const runtimeParent = path.dirname(plan.runtime);
@@ -92,22 +93,20 @@ export function acquireLaunchLock(root, ownerPid=process.pid, alive=pid => {
 }) {
   const lock = path.join(root, 'profiles', 'launcher.lock');
   fs.mkdirSync(path.dirname(lock), {recursive:true});
-  for (let attempt=0; attempt<2; attempt++) {
-    let fd;
-    try { fd = fs.openSync(lock, 'wx'); }
-    catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-      let pid;
-      try { pid = Number(fs.readFileSync(lock, 'utf8')); } catch {}
-      // An incomplete lock may be in the tiny create/write interval: leave it alone.
-      if (!Number.isSafeInteger(pid) || pid <= 0 || alive(pid)) throw new Error('另一个启动器正在运行，请稍后再试。');
-      fs.unlinkSync(lock);
-      continue;
+  const claim=path.join(path.dirname(lock),'launcher-claim-'+randomUUID());
+  fs.writeFileSync(claim,String(ownerPid),{flag:'wx'});
+  try {
+    for(let attempt=0;attempt<3;attempt++) {
+      try { fs.linkSync(claim,lock); }
+      catch(error) {
+        if(error.code!=='EEXIST')throw error;
+        const raw=fs.readFileSync(lock,'utf8'),pid=Number(raw);
+        if(!Number.isSafeInteger(pid)||pid<=0||alive(pid))throw Error('另一个启动器正在运行，请稍后再试。');
+        if(fs.readFileSync(lock,'utf8')===raw)fs.unlinkSync(lock);
+        continue;
+      }
+      return ()=>{if(fs.existsSync(lock)&&fs.readFileSync(lock,'utf8')===String(ownerPid))fs.unlinkSync(lock);};
     }
-    try { fs.writeFileSync(fd, String(ownerPid)); } finally { fs.closeSync(fd); }
-    return () => {
-      if (fs.existsSync(lock) && fs.readFileSync(lock, 'utf8') === String(ownerPid)) fs.unlinkSync(lock);
-    };
-  }
-  throw new Error('无法获得启动锁，请稍后再试。');
+    throw Error('无法获得启动锁，请稍后再试。');
+  } finally { fs.unlinkSync(claim); }
 }

@@ -73,3 +73,11 @@
   #aw-ui .aw-welcome { padding:12px 18px 14px; }
 }
 @media (prefers-reduced-motion:reduce) { #aw-ui *, #aw-ui *::after { transition:none!important; } }
+
+#aw-ui .aw-companion-position { margin-top:18px; font-size:12px; }
+#aw-ui .aw-companion-position [role="group"] { display:flex; gap:6px; margin-top:8px; }
+#aw-ui .aw-companion-position button { flex:1; padding:8px; border:1px solid var(--aw-panel-border); border-radius:8px; background:transparent; color:var(--aw-ink); font:inherit; }
+#aw-ui .aw-companion-position button[aria-pressed="true"] { background:var(--aw-active); border-color:var(--aw-accent); }
+#aw-ui .aw-companion-position button:focus-visible { outline:2px solid var(--aw-focus); outline-offset:2px; }
+
+#aw-ui .aw-drag-note { margin:7px 0 0; color:var(--aw-muted); font-size:12px; line-height:1.5; }

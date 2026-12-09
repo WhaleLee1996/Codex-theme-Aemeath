@@ -24,7 +24,7 @@ test('opening settings for 1200 backgrounds loads one image and uses one preview
   assert.equal(state.root.querySelectorAll('.aw-background-preview').length,1);assert.match(state.root.querySelector('.aw-folder-count').textContent,/1200/);
   state.click('next');await tick();assert.deepEqual(state.reads,['0','1']);
   state.click('open-folder');await tick();assert.equal(state.counts().opens,1);
-  await new Promise(resolve=>setTimeout(resolve,350));assert.equal(state.saves.at(-1).schemaVersion,7);assert.equal('wallpaperIds' in state.saves.at(-1),false);
+  await new Promise(resolve=>setTimeout(resolve,350));assert.equal(state.saves.at(-1).schemaVersion,8);assert.equal('wallpaperIds' in state.saves.at(-1),false);
 });
 
 test('folder changes, image replacement, empty directories and cancellation keep playback coherent',async t=>{
@@ -56,7 +56,7 @@ test('corrupt images are skipped and metadata refresh does not restart a long ca
 async function themedSetup(t, saved) {
   const dom=new JSDOM(fixture,{url:'https://local.test/',pretendToBeVisual:true}),win=dom.window;
   const catalogs=Object.fromEntries(['rose','plum'].map(theme=>[theme,{theme,folder:'D:\\'+theme,legacyCurrentId:'obsolete-import-id',images:[0,1,2].map(i=>({id:theme+'-'+i,revision:'1',name:theme+' '+i}))}]));
-  const reads=[],saves=[],pending=new Map();let choose=null;
+  const reads=[],saves=[],exports=[],pending=new Map();let choose=null,imported=saved;
   win.ResizeObserver=class{observe(){}unobserve(){}disconnect(){}};win.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});
   win.electronBridge={getSentryInitOptions:()=>({appVersion:'26.1027.30824'})};
   win.aemeathWish={
@@ -65,11 +65,12 @@ async function themedSetup(t, saved) {
     readImage:async(id,revision,theme)=>{assert.ok(id.startsWith(theme+'-'));reads.push({id,theme});return{bytes:new Uint8Array([1]),mime:'image/png'};},
     saveSettings:async value=>{saves.push(value);},diagnostics:async()=>({}),
     chooseBackgroundFolder:async theme=>choose?choose(theme):null,
-    importSettings:async()=>saved
+    exportSettings:async value=>{exports.push(structuredClone(value));return{path:'test-export.json'};},
+    importSettings:async()=>imported
   };
   const api=await startTheme(win,{shared:{Vct:services().service}});t.after(()=>{api.dispose();win.close();});await tick();
   const root=win.document.querySelector('aemeath-wish-theme').shadowRoot;
-  return {win,api,root,catalogs,reads,saves,
+  return {win,api,root,catalogs,reads,saves,exports,importWith(value){imported=value;},
     async theme(name){root.querySelector(`[data-theme="${name}"]`).click();await tick();},
     async set(key,value){const input=root.querySelector(`[data-setting="${key}"]`);input.value=String(value);input.dispatchEvent(new win.Event('input',{bubbles:true}));await tick();},
     async action(name){root.querySelector(`[data-action="${name}"]`).click();await tick();},
@@ -106,4 +107,28 @@ test('late folder scans and a folder dialog for another theme cannot replace the
   state.catalogs.plum={theme:'plum',folder:'D:\\offline',images:[],warning:'无法读取'};
   await state.theme('plum');assert.equal(state.api.diagnose().backgrounds.displayedImages,0);
   assert.equal(state.root.querySelector('.aw-background-preview').hidden,true);assert.equal(state.root.querySelector('[data-action="play"]').disabled,true);
+});
+
+
+test('seven glass sliders control independent values through switching, restart and settings import/export',async t=>{
+  const state=await themedSetup(t,{schemaVersion:7,theme:'plum',themeAdjustments:{plum:{opacity:44,cardBlur:5},rose:{opacity:80,cardBlur:2}}});
+  const keys=['opacity','cardBlur','composerOpacity','composerBlur','sidebarBlur','haloBlur','haloWidth'];
+  assert.deepEqual([...state.root.querySelectorAll('[data-panel="glass"] input[type="range"]')].map(e=>e.dataset.setting),keys);
+  const value=key=>Number(state.root.querySelector(`[data-setting="${key}"]`).value);
+  assert.equal(value('composerOpacity'),44);assert.equal(value('composerBlur'),5);
+  await state.set('opacity',0);await state.set('cardBlur',0);assert.equal(value('composerOpacity'),44);assert.equal(value('composerBlur'),5);
+  await state.set('composerOpacity',91);await state.set('composerBlur',17);assert.equal(value('opacity'),0);assert.equal(value('cardBlur'),0);
+  const vars=state.win.document.documentElement.style;
+  assert.equal(vars.getPropertyValue('--aw-opacity'),'0');assert.equal(vars.getPropertyValue('--aw-composer-opacity'),'0.91');
+  assert.equal(vars.getPropertyValue('--aw-card-blur'),'0px');assert.equal(vars.getPropertyValue('--aw-composer-blur'),'17px');
+  assert.equal(state.root.querySelector('[data-output="composerOpacity"]').textContent,'91%');assert.equal(state.root.querySelector('[data-output="composerBlur"]').textContent,'17 px');
+  await state.theme('rose');assert.equal(value('composerOpacity'),80);assert.equal(value('composerBlur'),2);
+  await state.set('composerOpacity',0);await state.set('composerBlur',0);await state.action('export-settings');
+  const exported=state.exports.at(-1);assert.equal(exported.schemaVersion,8);assert.equal(exported.themeAdjustments.plum.composerBlur,17);assert.equal(exported.themeAdjustments.rose.composerOpacity,0);
+  state.api.dispose();const reopened=await themedSetup(t,exported);
+  assert.equal(reopened.root.querySelector('[data-setting="opacity"]').value,'80');assert.equal(reopened.root.querySelector('[data-setting="composerOpacity"]').value,'0');
+  await reopened.theme('plum');assert.equal(reopened.root.querySelector('[data-setting="composerOpacity"]').value,'91');
+  reopened.importWith({schemaVersion:7,theme:'plum',opacity:88,themeAdjustments:{plum:{opacity:25,cardBlur:0},rose:{opacity:73,cardBlur:11}}});await reopened.action('import-settings');
+  assert.equal(reopened.root.querySelector('[data-setting="composerOpacity"]').value,'25');assert.equal(reopened.root.querySelector('[data-setting="composerBlur"]').value,'0');
+  await reopened.theme('rose');assert.equal(reopened.root.querySelector('[data-setting="composerOpacity"]').value,'73');assert.equal(reopened.root.querySelector('[data-setting="composerBlur"]').value,'11');
 });

@@ -1,6 +1,6 @@
 {
   "name": "codex-theme-aemeath",
-  "version": "0.1.19",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,13 +10,21 @@
     "stage": "python -B scripts/stage_runtime.py",
     "verify-stage": "python -B scripts/verify_stage.py",
     "doctor": "node scripts/doctor.mjs",
+    "maintenance:plan": "python -B scripts/runtime_retention.py --include-share",
+    "test:maintenance": "python -B -m unittest discover -s tests -p test_runtime_retention.py",
+    "pretest": "node scripts/build.mjs",
+    "test:updates": "python -B -m unittest discover -s tests -p test_managed_runtime.py",
+    "updates:status": "node scripts/auto-care.mjs status",
+    "updates:prepare": "node scripts/auto-care.mjs prepare",
+    "updates:release": "node scripts/release-pipeline.mjs",
     "setup": "python -B scripts/setup.py",
-    "test:python": "python -B -m unittest discover -s tests -p test_setup.py"
+    "test:python": "python -B -m unittest discover -s tests -p test_*.py"
   },
   "devDependencies": {
     "jsdom": "26.1.0"
   },
-  "description": "Aemeath-inspired themes, glass panels and folder wallpapers for Codex on Windows.",
+  "codexCompatibility": "26.1123.101703",
+  "description": "Aemeath themes and verified updates for Codex on Windows.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -24,6 +32,5 @@
   },
   "engines": {
     "node": ">=22"
-  },
-  "codexCompatibility": "26.1111.21308"
+  }
 }

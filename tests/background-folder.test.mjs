@@ -85,7 +85,7 @@ test('folder settings stay small for 10000 images and keep theme, motion and pin
   const ids=Array.from({length:10000},(_,i)=>'folder:'+String(i).padStart(64,'0'));
   const config=normalizeConfig({schemaVersion:5,theme:'rose',glow:23,glowMode:'manual',companionSize:172,pinnedProjects:[{key:'local:local:p',name:'项目'},null,null,null],wallpaperIds:[ids[0]],wallpaperId:ids[7]},reference,ids);
   assert.equal(config.wallpaperIds.length,10000);assert.equal(config.wallpaperId,ids[7]);
-  const saved=serializeConfig(config);assert.equal(saved.schemaVersion,7);assert.equal('wallpaperIds' in saved,false);assert.ok(JSON.stringify(saved).length<4096);
+  const saved=serializeConfig(config);assert.equal(saved.schemaVersion,8);assert.equal('wallpaperIds' in saved,false);assert.ok(JSON.stringify(saved).length<4096);
   assert.equal(saved.glow,23);assert.equal(saved.glowMode,'manual');assert.equal(saved.companionSize,172);assert.equal(saved.pinnedProjects[0].name,'项目');
   assert.deepEqual(normalizeConfig(saved,reference,ids).wallpaperIds,ids);
 });
@@ -93,7 +93,7 @@ test('folder settings stay small for 10000 images and keep theme, motion and pin
 test('folder selection is authorized by the native dialog, persists, and opens only that directory',async t=>{
   const {workspace,external}=setup(t),handlers=new Map(),opened=[];let canceled=false;
   const {install}=require('../src/host-main.cjs');
-  install({ipcMain:{handle:(name,fn)=>handlers.set(name,fn)},dialog:{showOpenDialog:async options=>{assert.deepEqual(options.properties,['openDirectory']);return {canceled,filePaths:[external]};}},shell:{openPath:async folder=>{opened.push(folder);return '';}},app:{getVersion:()=> 'test'}},{workspaceRoot:workspace,runtimeRoot:path.join(workspace,'runtime'),assets:[]});
+  install({ipcMain:{handle:(name,fn)=>handlers.set(name,fn)},dialog:{showOpenDialog:async options=>{assert.deepEqual(options.properties,['openDirectory']);return {canceled,filePaths:[external]};}},shell:{openPath:async folder=>{opened.push(folder);return '';}},app:{getVersion:()=> 'test'}},{pathMode:'runtime-relative',workspaceRoot:'../..',runtimeRoot:'.',assets:[]},path.join(workspace,'runtime/test/resources'));
   const frame={url:'app://-/index.html'},event={senderFrame:frame,sender:{mainFrame:frame}};
   await assert.rejects(handlers.get('aemeath-wish:choose-background-folder')(event,'C:\\untrusted'),/未知主题/);
   const selected=await handlers.get('aemeath-wish:choose-background-folder')(event,'rose','C:\\untrusted');assert.equal(selected.folder,external);

@@ -1,9 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import {normalizeConfig, serializeConfig, changeTheme, rememberTheme, nextWallpaper, normalizeProjects, projectFilter, rankProjects} from '../src/core.mjs';
+import {reference} from '../dist/reference.mjs';
+import {normalizeConfig, serializeConfig, changeTheme, rememberTheme, nextWallpaper, normalizeProjects, projectFilter} from '../src/core.mjs';
 import {createBreathing} from '../src/motion.mjs';
-const reference = JSON.parse(fs.readFileSync(new URL('../src/reference.json', import.meta.url)));
 const ids = ['stars','sunset'];
 
 test('saved theme preferences survive mode changes, theme switching and restart', () => {
@@ -34,20 +33,16 @@ test('existing settings retain their appearance while adding a persistent adjust
   c.companionSize=182; changeTheme(c,'plum',reference.themes);
   const reopened=normalizeConfig(c,reference,ids); assert.equal(reopened.companionSize,182);
   assert.equal(normalizeConfig({...c,companionSize:1000},reference,ids).companionSize,216);
-  const ranked=rankProjects([{id:'new',threads:[]},{id:'active',threads:[{sourceRecencyAt:5}]}]);
-  assert.deepEqual(ranked.map(p=>p.id),['active','new']);
 });
 test('project filters honor explicit assignments and projectless chats', () => {
   const p=normalizeProjects({one:{id:'one',name:'One',rootPaths:['D:\\One']}})[0];
   const f=projectFilter(p,{assignments:{a:'one',b:'two'},projectlessThreadIds:['c']});
   assert.deepEqual(f.includeThreadIds,['a']); assert.deepEqual(f.excludeThreadIds,['c','b']);
   assert.deepEqual(f.cwdValues,['D:\\One']);
-  const ranked=rankProjects([0,1,2,3,4].map(n=>({id:String(n),threads:[{sourceRecencyAt:n+1}]})));
-  assert.deepEqual(ranked.map(p=>p.id),['4','3','2','1']);
 });
 test('four independent pins survive restart and theme changes, while duplicates and invalid entries are discarded',()=>{
   const raw={schemaVersion:4,theme:'rose',opacity:41,companionSize:182,pinnedProjects:[{key:'chatgpt:chatgpt:g-one',name:'AI Learning'},null,{key:'local:local:a',name:'Local'},null]};
-  const c=normalizeConfig(raw,reference,ids);assert.equal(c.schemaVersion,7);assert.equal(c.opacity,41);assert.deepEqual(c.pinnedProjects,raw.pinnedProjects);
+  const c=normalizeConfig(raw,reference,ids);assert.equal(c.schemaVersion,8);assert.equal(c.opacity,41);assert.deepEqual(c.pinnedProjects,raw.pinnedProjects);
   changeTheme(c,'plum',reference.themes);assert.deepEqual(normalizeConfig(JSON.parse(JSON.stringify(c)),reference,ids).pinnedProjects,raw.pinnedProjects);
   assert.deepEqual(normalizeConfig({...raw,pinnedProjects:[raw.pinnedProjects[0],raw.pinnedProjects[0],{key:'invalid'},'wrong']},reference,ids).pinnedProjects,[raw.pinnedProjects[0],null,null,null]);
 });

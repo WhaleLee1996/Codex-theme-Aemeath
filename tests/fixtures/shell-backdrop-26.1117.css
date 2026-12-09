@@ -1,0 +1,11 @@
+/* Exact native paint rules; source hashes are in the adjacent .mjs fixture. */
+.h-\[var\(--app-shell-content-fade-height\,calc\(var\(--spacing\)\*4\)\)\]{height:var(--app-shell-content-fade-height,calc(var(--spacing) * 4))}
+.bg-\[image\:var\(--app-shell-content-fade\,linear-gradient\(to_bottom\,currentColor\,transparent\)\)\]{background-image:var(--app-shell-content-fade,linear-gradient(to bottom,currentColor,transparent))}
+.electron\:before\:pointer-events-none:where(:is([data-codex-window-type=browser],[data-codex-window-type=chrome-extension],[data-codex-window-type=electron]) .electron\:before\:pointer-events-none):before{content:var(--tw-content);pointer-events:none}
+.electron\:before\:absolute:where(:is([data-codex-window-type=browser],[data-codex-window-type=chrome-extension],[data-codex-window-type=electron]) .electron\:before\:absolute):before{content:var(--tw-content);position:absolute}
+.electron\:before\:inset-x-0:where(:is([data-codex-window-type=browser],[data-codex-window-type=chrome-extension],[data-codex-window-type=electron]) .electron\:before\:inset-x-0):before{content:var(--tw-content);inset-inline:0}
+.electron\:before\:top-toolbar:where(:is([data-codex-window-type=browser],[data-codex-window-type=chrome-extension],[data-codex-window-type=electron]) .electron\:before\:top-toolbar):before{content:var(--tw-content);top:var(--inset-toolbar)}
+.electron\:before\:bottom-0:where(:is([data-codex-window-type=browser],[data-codex-window-type=chrome-extension],[data-codex-window-type=electron]) .electron\:before\:bottom-0):before{content:var(--tw-content);bottom:0}
+.electron\:before\:-z-10:where(:is([data-codex-window-type=browser],[data-codex-window-type=chrome-extension],[data-codex-window-type=electron]) .electron\:before\:-z-10):before{content:var(--tw-content);z-index:calc(10 * -1)}
+.electron\:before\:bg-surface:where(:is([data-codex-window-type=browser],[data-codex-window-type=chrome-extension],[data-codex-window-type=electron]) .electron\:before\:bg-surface):before{content:var(--tw-content);background-color:var(--color-surface)}
+.electron\:before\:content-\[\'\'\]:where(:is([data-codex-window-type=browser],[data-codex-window-type=chrome-extension],[data-codex-window-type=electron]) .electron\:before\:content-\[\'\'\]):before{--tw-content:"";content:var(--tw-content)}

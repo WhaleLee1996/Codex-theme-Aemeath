@@ -1,6 +1,6 @@
 # 小爱图标来源与权利说明
 
-`aemeath.webp` 是《鸣潮》（Wuthering Waves）角色爱弥斯（Aemeath）的透明人物图，用于右下角主题设置入口。角色与原始美术归 KURO GAMES／相应权利人所有，不属于本项目原创代码，**不适用仓库的 MIT 许可证**。
+`aemeath.webp` 是《鸣潮》（Wuthering Waves）角色爱弥斯（Aemeath）的透明人物图，用于可拖动的主题设置入口。角色与原始美术归 KURO GAMES／相应权利人所有，不属于本项目原创代码，**不适用仓库的 MIT 许可证**。
 
 已找到并目视核对同款立绘的官方资料：
 

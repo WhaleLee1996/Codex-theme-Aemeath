@@ -7,7 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
-from stage_runtime import ROOT, Asar, stage
+from stage_runtime import ROOT, ApplicationArchives, stage
 
 
 def make_profile(package, app_version, mode, local_data, user_home, codex_home=None, existing=None):
@@ -55,13 +55,31 @@ def write_json(file, value):
     os.replace(temporary, file)
 
 
+
+def configure_channel(root):
+    target = root/'data/update-channel.json'
+    if target.exists():
+        return  # Never replace an existing trust identity.
+    value = json.loads((root/'update-channel.example.json').read_text(encoding='utf-8'))
+    if value.get('schemaVersion') != 1 or not value.get('url','').startswith('https://') or 'PUBLIC KEY' not in value.get('publicKey',''):
+        raise ValueError('Invalid bundled public update channel')
+    write_json(target, value)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--profile', choices=['isolated', 'original'], help='Default: existing selection, or isolated for a new clone.')
     parser.add_argument('--check', action='store_true', help='Inspect installation and profile paths without writing or starting anything.')
+    parser.add_argument('--configure-updates', action='store_true', help='Add the bundled public update channel only when no trust identity exists.')
     args = parser.parse_args()
+    if args.configure_updates:
+        if args.check or args.profile:
+            raise ValueError('--configure-updates cannot be combined with profile/check options')
+        configure_channel(ROOT)
+        print('Update channel configured; existing trust identity preserved.')
+        return
     package, powershell = installed_package()
-    version = json.loads(Asar(Path(package['installedApp'])/'resources/app.asar').read('package.json'))['version']
+    version = json.loads(ApplicationArchives(Path(package['installedApp'])).read('package.json'))['version']
     adapter_file = ROOT/'adapters'/f'{version}.json'
     if not adapter_file.is_file():
         raise ValueError(f'Codex {version} is not supported by this release. No files were patched.')
@@ -76,14 +94,16 @@ def main():
     print(json.dumps(summary, indent=2), flush=True)
     if args.check:
         return
-    if not (ROOT/'dist/build-manifest.json').is_file():
-        raise ValueError('Run npm ci and npm run build first.')
+    if (ROOT/'runtime/current.json').exists():
+        raise ValueError('This project is already installed. Keep data/profiles and use the daily launcher or update window; do not create another full runtime.')
+    subprocess.run(['node', str(ROOT/'scripts/build.mjs'), '--app-version', version], cwd=ROOT, check=True)
     (ROOT/'diagnostics').mkdir(exist_ok=True)
     report = stage(package['installedApp'])
     write_json(ROOT/'diagnostics/installed-app.json', {**package, 'appVersion':version})
     if profile_file.exists() and not (profile_file.parent/'launch-profile.before-setup.json').exists():
         shutil.copy2(profile_file, profile_file.parent/'launch-profile.before-setup.json')
     write_json(profile_file, profile)
+    configure_channel(ROOT)
     subprocess.run([sys.executable, '-B', str(ROOT/'scripts/verify_stage.py')], cwd=ROOT, check=True)
     subprocess.run([str(powershell), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT/'scripts/create-launchers.ps1')], cwd=ROOT, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
     print('Setup complete. No application was launched; use a generated shortcut after closing other instances.')

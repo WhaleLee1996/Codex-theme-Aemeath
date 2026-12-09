@@ -114,14 +114,14 @@ test('runtime follows thread to new chat to Work, reserves the mode switch and k
   doc.querySelector('[data-feature]').remove();form.dataset.composerPlacement='thread';const mode=doc.querySelector('[role="group"]');mode.hidden=true;
   win.ResizeObserver=class{observe(){}unobserve(){}disconnect(){}};win.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});
   win.electronBridge={getSentryInitOptions:()=>({appVersion:'26.1027.30824'})};win.aemeathWish={readSettings:async()=>({config:{glowMode:'manual'}}),getBackgrounds:async()=>({folder:'test',images:[{id:'stars'}]}),readImage:async()=>({bytes:new Uint8Array([1]),mime:'image/png'}),saveSettings:async()=>({}),diagnostics:async()=>({})};
-  const api=await startTheme(win,{shared:{Vct:service}});t.after(()=>api.dispose());const tick=()=>new Promise(r=>setTimeout(r,80));
+  const api=await startTheme(win,{shared:{Vct:service}});t.after(()=>api.dispose());const waitFor=async condition=>{const deadline=performance.now()+2000;while(!condition()&&performance.now()<deadline)await new Promise(r=>win.setTimeout(r,16));assert.ok(condition(),'native UI state did not settle within 2 seconds');};
   const shadow=doc.querySelector('aemeath-wish-theme').shadowRoot,home=shadow.querySelector('.aw-main');
   home.getBoundingClientRect=()=>{const left=parseFloat(home.style.left)||0,top=parseFloat(home.style.top)||0,width=parseFloat(home.style.width)||0,height=parseFloat(home.style.height)||0;return {left,top,width,height,right:left+width,bottom:top+height};};
-  await tick();assert.equal(home.hidden,true);
+  await waitFor(()=>api.diagnose().interaction.layoutPasses>0);assert.equal(home.hidden,true);
   const heading=doc.createElement('div');heading.className='heading-xl';heading.dataset.feature='game-source';heading.textContent='欢迎';doc.querySelector('main').prepend(heading);form.dataset.composerPlacement='home';mode.hidden=false;
-  mode.lastElementChild.onclick=()=>{state.baseTop=420;form.classList.add('work-mode');};mode.lastElementChild.click();await tick();
+  mode.lastElementChild.onclick=()=>{state.baseTop=420;form.classList.add('work-mode');};mode.lastElementChild.click();await waitFor(()=>!home.hidden&&home.style.top==='146px'&&shadow.querySelector('#aw-ui').style.getPropertyValue('--aw-home-bottom')==='184px');
   assert.equal(home.hidden,false);assert.equal(home.style.top,'146px');assert.equal(api.diagnose().native.fullComposerRect.bottom,980);assert.equal(shadow.querySelector('#aw-ui').style.getPropertyValue('--aw-home-bottom'),'184px');
-  state.inputHeight=300;form.querySelector('textarea').dispatchEvent(new win.Event('input',{bubbles:true}));await tick();
+  state.inputHeight=300;form.querySelector('textarea').dispatchEvent(new win.Event('input',{bubbles:true}));await waitFor(()=>!shadow.querySelector('.aw-live-halo').hidden);
   assert.equal(api.diagnose().native.fullComposerRect.bottom,980);assert.equal(shadow.querySelector('#aw-ui').style.getPropertyValue('--aw-home-bottom'),'184px');assert.equal(shadow.querySelector('.aw-live-halo').hidden,false);
   api.dispose();assert.equal(form.querySelector('textarea').value,'Unsent draft');assert.equal(form.hasAttribute('data-aw-home-dock'),false);
 });

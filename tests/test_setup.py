@@ -6,7 +6,7 @@ import unittest
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'scripts'))
-from setup import make_profile
+from setup import make_profile, configure_channel
 
 class SetupProfileTests(unittest.TestCase):
     def setUp(self):
@@ -37,5 +37,19 @@ class SetupProfileTests(unittest.TestCase):
         result=make_profile(self.package,'1','isolated',self.root,self.root,existing={'original':original})
         self.assertEqual(result['original'],original)
         self.assertEqual(result['defaultMode'],'isolated')
+
+class SetupTrustTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.root=Path(self.temp.name)
+    def test_existing_trust_identity_is_preserved(self):
+        p=self.root/'data/update-channel.json';p.parent.mkdir();p.write_text('existing')
+        configure_channel(self.root)
+        self.assertEqual(p.read_text(),'existing')
+    def test_fresh_install_copies_only_the_bundled_public_identity(self):
+        import json
+        value={'schemaVersion':1,'url':'https://example.test/channel.json','publicKey':'PUBLIC KEY'}
+        (self.root/'update-channel.example.json').write_text(json.dumps(value))
+        configure_channel(self.root)
+        self.assertEqual(json.loads((self.root/'data/update-channel.json').read_text()),value)
 
 if __name__=='__main__':unittest.main()

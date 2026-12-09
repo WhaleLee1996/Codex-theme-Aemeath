@@ -5,7 +5,7 @@ import {NativeCatalog, NativeCloud, NativeDom, MutationJournal} from '../src/nat
 
 import {fixture, services} from './fixtures.mjs';
 test('native catalog requests actual project-scoped pages and supports independent pagination', async()=>{
-  const {service,calls}=services();const catalog=new NativeCatalog(()=>service);
+  const {service,calls}=services();const catalog=new NativeCatalog(()=>service,{getPins:()=>[{key:'local:local:a',name:'Example'},null,null,null]});
   const initial=await catalog.refresh();assert.equal(initial.projects[0].threads[0].displayTitle,'Actual title');
   assert.deepEqual(calls[0].filter.includeThreadIds,['assigned']);assert.deepEqual(calls[0].filter.excludeThreadIds,['unassigned']);
   assert.equal(calls[0].sortKey,'updated_at');const more=await catalog.more('a');assert.equal(more.projects[0].threads.length,2);assert.equal(calls[1].cursor.threadId,'first');
@@ -32,17 +32,17 @@ test('an unselected homepage opens the original composer picker through its nati
 });
 test('an unavailable remote catalog does not hide local projects with no conversations',async()=>{
   const {service}=services();service.projectCatalog.readRemoteProjects=async()=>{throw new Error('remote offline');};service.localThreadCatalog.readPage=async()=>({entries:[],nextCursor:null});
-  const snapshot=await new NativeCatalog(()=>service).refresh();assert.equal(snapshot.projects.length,1);assert.equal(snapshot.projects[0].name,'Example');assert.deepEqual(snapshot.projects[0].threads,[]);assert.equal(snapshot.errors[0].component,'remote-projects');
+  const snapshot=await new NativeCatalog(()=>service,{getPins:()=>[{key:'local:local:a',name:'Example'},null,null,null]}).refresh();assert.equal(snapshot.projects.length,4);assert.equal(snapshot.projects[0].name,'Example');assert.deepEqual(snapshot.projects[0].threads,[]);assert.equal(snapshot.errors[0].component,'remote-projects');
 });
 test('unknown or ambiguous native layout keeps the original homepage',()=>{
   const dom=new JSDOM(fixture.replace('data-codex-composer-root','data-new-unrecognized-composer'));
   const native=new NativeDom(dom.window.document);assert.equal(native.attach().isHome,false);native.enhanceHome(true);
   assert.equal(dom.window.document.querySelector('[data-aw-original-hero]'),null);native.dispose();dom.window.close();
 });
-test('chat navigation uses existing rows or the observed native router message',()=>{
+test('chat navigation uses existing rows or the browser same-window router transport',()=>{
   const dom=new JSDOM(fixture),native=new NativeDom(dom.window.document);let clicked=0,message;
   dom.window.document.querySelector('[data-app-action-sidebar-thread-id]').onclick=()=>clicked++;
-  dom.window.addEventListener('message',e=>message=e.data);
+  dom.window.postMessage=(data,targetOrigin)=>{message=data;assert.equal(targetOrigin,'*');};
   native.openThread({threadId:'visible',hostId:'local'});assert.equal(clicked,1);
   native.openThread({threadId:'hidden-chat',hostId:'remote-machine'});
   assert.equal(message.type,'navigate-to-route');assert.equal(message.threadSelection.hostId,'remote-machine');assert.equal(message.threadSelection.conversationId,'hidden-chat');dom.window.close();
@@ -94,7 +94,20 @@ test('native thread forms and retained route changes restore the themed homepage
 
 test('cloud thread navigation uses the native project conversation route',()=>{
   const dom=new JSDOM(fixture),native=new NativeDom(dom.window.document);let message;
-  dom.window.addEventListener('message',e=>message=e.data);
+  dom.window.postMessage=(data,targetOrigin)=>{message=data;assert.equal(targetOrigin,'*');};
   native.openThread({threadId:'cloud-thread',hostId:'chatgpt',sourceKind:'chatgpt',projectId:'g-p-project'});
   assert.deepEqual(message,{type:'navigate-to-route',path:'/g/g-p-project/c/cloud-thread'});dom.window.close();
+});
+
+test('empty saved slots list choices without loading unpinned conversation pages',async()=>{
+  const {service,calls}=services();let pins=[null,null,null,null];
+  const catalog=new NativeCatalog(()=>service,{getPins:()=>pins});
+  const empty=await catalog.refresh();
+  assert.deepEqual(empty.projects,pins);assert.equal(empty.allProjects.length,1);assert.equal(calls.length,0);
+  pins=[null,null,{key:'local:local:a',name:'Example'},null];
+  const pinned=await catalog.refresh();assert.equal(calls.length,1);
+  assert.equal(pinned.projects[2].threads[0].displayTitle,'Actual title');
+  assert.deepEqual([pinned.projects[0],pinned.projects[1],pinned.projects[3]],[null,null,null]);
+  pins=[null,null,null,null];const cleared=await catalog.refresh();
+  assert.deepEqual(cleared.projects,pins);assert.equal(calls.length,1);
 });

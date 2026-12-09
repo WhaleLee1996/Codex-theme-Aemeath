@@ -1,11 +1,14 @@
 import {reference, template} from './reference.mjs';
 import {compatibility as builtCompatibility} from './compatibility.mjs';
 import {loadNativeBindings} from './native-loader.mjs';
-import {CONFIG_VERSION, normalizeConfig, serializeConfig, changeTheme, rememberTheme, LIMITS, clamp, nextWallpaper} from './core.mjs';
+import {CONFIG_VERSION, normalizeConfig, serializeConfig, changeTheme, rememberTheme, normalizeCompanionPoint, LIMITS, clamp, nextWallpaper} from './core.mjs';
+import {createWallpaperGlass} from './wallpaper-glass.mjs';
 import {createWallpaperPlayer} from './wallpaper-player.mjs';
 import {createBreathing} from './motion.mjs';
+import {createWindowRecovery} from './window-recovery.mjs';
 import {NativeCatalog, NativeCloud, NativeDom, MutationJournal} from './native.mjs';
 import {createView} from './ui.mjs';
+import {occlusionClip} from './occlusion.mjs';
 
 export async function startTheme(win = window, options = {}) {
   const compatibility = options.compatibility ?? builtCompatibility;
@@ -36,7 +39,8 @@ export async function startTheme(win = window, options = {}) {
   // already has valid folder IDs; expanding per-theme settings must keep them.
   const initialConfig = (loaded.config?.schemaVersion ?? 0) < 6 && backgroundSnapshot.legacyCurrentId ? {...loaded.config,wallpaperId:backgroundSnapshot.legacyCurrentId} : loaded.config;
   config = normalizeConfig(initialConfig, reference, images.map(a => a.id));
-  let disposed = false, saveTimer, saveChain = Promise.resolve(), layoutFrame = null;
+  let disposed = false, saveTimer, saveChain = Promise.resolve(), layoutFrame = null, bindingsDirty = true;
+  const interaction = {bindingPasses:0,layoutPasses:0,ignoredMutationBatches:0,lastBindingMs:0,maxBindingMs:0};
   let carouselTimer, catalogTimer, backgroundTimer, backgroundRefresh = null, backgroundEpoch = 0, snapshot = null, catalogError = null;
   const failedImages = new Map();
   let lastProjectLabel = null, started = performance.now();
@@ -59,9 +63,16 @@ export async function startTheme(win = window, options = {}) {
       if (key in LIMITS && Number.isFinite(value)) config[key] = clamp(key, value);
       else if (key === 'enabled' && typeof value === 'boolean') config.enabled = value;
       else if (key === 'order' && ['sequence','random'].includes(value)) config.order = value;
+      else if (key === 'companionPosition' && ['left','right'].includes(value)) config.companionPosition = value;
       else if (key === 'glowMode' && ['breathe','manual'].includes(value)) config.glowMode = value;
       else return;
       rememberTheme(config); apply(); save();
+    },
+    companionDrop(point) {
+      const position=normalizeCompanionPoint(point); if(!position)return;
+      config.companionPosition='free'; config.companionFreePosition=position;
+      // A drag moves only the entry and its panel; persist once on release.
+      view.renderConfig(config,reduced.matches); scheduleLayout(); return flushSave();
     },
     project(button) {if (!native.openProjectPicker(button)) view.toast('当前页面的项目选择器不可用，请使用原生侧边栏');},
     async pin(index, pin) {
@@ -74,7 +85,9 @@ export async function startTheme(win = window, options = {}) {
     thread(thread) {native.openThread(thread);},
     async more(id) {snapshot = await catalog.more(id); view.renderProjects(snapshot);},
     async action(action) {
-      if (action === 'refresh-projects') {await refreshCatalog();}
+      if (action === 'open-updates') {await flushSave(); await bridge.openUpdates();}
+      else if (action === 'restart-update') {await flushSave(); await bridge.restartUpdate();}
+      else if (action === 'refresh-projects') {await refreshCatalog();}
       else if (action === 'play') {config.playing = !config.playing; apply(); save();}
       else if (action === 'next' || action === 'previous') {config.wallpaperId = nextWallpaper(config, action === 'previous' ? -1 : 1); apply(); save();}
       else if (action === 'choose-folder') {
@@ -103,7 +116,8 @@ export async function startTheme(win = window, options = {}) {
   background.style.cssText = 'position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden';
   const layers = [0,1].map(() => {const e = doc.createElement('div'); e.style.cssText = 'position:absolute;inset:0;background-position:center;background-size:cover;opacity:0;transition:opacity .7s'; background.append(e); return e;});
   const tint = doc.createElement('div'); tint.style.cssText = 'position:absolute;inset:0'; background.append(tint); doc.body.prepend(background);
-  const player = createWallpaperPlayer({win,layers,reduced:()=>reduced.matches,read:asset=>bridge.readImage(asset.id,asset.revision,asset.theme),onDisplay:(asset,url)=>view.renderBackgroundPreview(asset,url),onError:(error,asset)=>{
+  const glass = createWallpaperGlass({win,doc});
+  const player = createWallpaperPlayer({win,layers,onLayers:next=>glass.images(next),reduced:()=>reduced.matches,read:asset=>bridge.readImage(asset.id,asset.revision,asset.theme),onDisplay:(asset,url)=>view.renderBackgroundPreview(asset,url),onError:(error,asset)=>{
     if(disposed)return;
     record(error);failedImages.set(asset.id,asset.revision);
     acceptBackgrounds(backgroundSnapshot);
@@ -211,26 +225,46 @@ export async function startTheme(win = window, options = {}) {
   }
   function apply() {
     for (const [key,value] of Object.entries(reference.themes[config.theme].tokens)) setVar('--aw-'+key, value);
-    const variables = {'opacity': config.opacity/100, 'card-blur': config.cardBlur+'px', 'side-blur':config.sidebarBlur+'px', 'halo-blur':config.haloBlur+'px', 'halo-width':config.haloWidth+'px', 'welcome-width':config.welcomeWidth+'px'};
+    const variables = {'opacity': config.opacity/100, 'card-blur': config.cardBlur+'px', 'composer-opacity':config.composerOpacity/100, 'composer-blur':config.composerBlur+'px', 'side-blur':config.sidebarBlur+'px', 'halo-blur':config.haloBlur+'px', 'halo-width':config.haloWidth+'px', 'welcome-width':config.welcomeWidth+'px', 'card-filter':config.cardBlur ? `blur(${config.cardBlur}px)` : 'none', 'composer-filter':config.composerBlur ? `blur(${config.composerBlur}px)` : 'none', 'sidebar-filter':config.sidebarBlur ? `blur(${config.sidebarBlur}px)` : 'none'};
     for (const [key,value] of Object.entries(variables)) setVar('--aw-'+key, value);
     view.renderConfig(config, reduced.matches);
     if (config.enabled) {journal.attr(doc.documentElement, 'data-aw-enabled', ''); journal.attr(doc.documentElement, 'data-theme', reference.themes[config.theme].nativeScheme);}
-    else {native.dispose(); journal.restore();}
+    else {recovery.cancel(); glass.dispose(); native.dispose(); journal.restore();}
     paintBackground(); scheduleLayout(); scheduleCarousel(); scheduleBackgroundRefresh();
   }
-  function scheduleLayout() {if (!disposed && layoutFrame === null) layoutFrame = win.requestAnimationFrame(layout);}
+  function bindNative() {
+    const started=win.performance.now(), nodes=native.attach();
+    interaction.bindingPasses++; interaction.lastBindingMs=Math.round((win.performance.now()-started)*100)/100;
+    interaction.maxBindingMs=Math.max(interaction.maxBindingMs,interaction.lastBindingMs);
+    bindingsDirty=false; return nodes;
+  }
+  function scheduleGeometry() {if (!disposed && layoutFrame === null) layoutFrame = win.requestAnimationFrame(layout);}
+  function scheduleLayout() {bindingsDirty=true; scheduleGeometry();}
   function layout() {
     layoutFrame = null;
     if (disposed || !view.host.isConnected) {dispose(); return;}
+    if (doc.hidden) return;
     // Keep the chosen size stable when the sidebar changes. Only very short
     // windows constrain it so the settings panel still has usable space.
     const companionWidth = Math.min(config.companionSize, Math.max(64, (win.innerHeight - 240) * 90 / 107));
     setVar('--aw-companion-width', companionWidth+'px');
     setVar('--aw-companion-height', companionWidth*107/90+'px');
-    const n = config.enabled ? native.attach() : native.nodes;
+    const trackPane = config.enabled || config.companionPosition === 'left';
+    interaction.layoutPasses++;
+    const n = config.enabled ? (bindingsDirty ? bindNative() : native.nodes) : native.find();
+    view.syncNativeModal();
+    glass.sync(n,config);
+    const covers = native.peekBounds(n);
     const ready = config.enabled && n.isHome && n.main?.isConnected;
     native.enhanceHome(ready);
-    const contentBounds = ready ? native.contentBounds() : null;
+    const contentBounds = trackPane ? native.contentBounds(n) : null;
+    // Primary chat bounds exclude both the sidebar and selected-text side chat.
+    // Read them even with the theme off so its re-enable entry stays in place.
+    const onLeft = config.companionPosition === 'left' && contentBounds?.width > 0 && contentBounds?.height > 0;
+    const left = onLeft ? Math.max(0, Math.min(contentBounds.left+16, win.innerWidth-companionWidth-16)) : null;
+    const bottom = onLeft ? 34+Math.max(0,win.innerHeight-contentBounds.bottom) : 34;
+    view.placeCompanion(left,bottom,config.companionPosition === 'free' ? config.companionFreePosition : null,companionWidth);
+    view.occludeControls(covers);
     if (ready) native.dockHomeComposer(contentBounds);
     const home = view.$('.aw-main'); home.hidden = !ready;
     home.dataset.homeMode = ready ? n.homeMode ?? '' : '';
@@ -259,7 +293,7 @@ export async function startTheme(win = window, options = {}) {
       const expanded = input.scrollHeight > 90 || rect.height > (effect.minimumHeight ?? rect.height) + 25;
       halo.hidden = !expanded || config.haloBlur === 0;
       const w = config.haloWidth;
-      halo.style.cssText = `left:${rect.left-w}px;top:${rect.top-w}px;width:${rect.width+2*w}px;height:${rect.height+2*w}px;`;
+      for(const [key,value] of Object.entries({left:rect.left-w,top:rect.top-w,width:rect.width+2*w,height:rect.height+2*w}))setStyle(halo,key,value+'px');
       setStyle(stars[0], 'left', rect.left+27+'px'); setStyle(stars[0], 'top', rect.top-13+'px');
       setStyle(stars[1], 'left', rect.right-54+'px'); setStyle(stars[1], 'top', rect.bottom-15+'px');
       if (ready && surface === n.surface) {
@@ -271,21 +305,35 @@ export async function startTheme(win = window, options = {}) {
         const rows = b.width <= 700 ? 2 : 1;
         const listHeight = Math.max(48, Math.min(160, Math.floor((b.height - reserved - 202 - rows*55 - (rows-1)*10) / rows * .72)));
         view.root.style.setProperty('--aw-thread-height', listHeight+'px');
-        view.clipHomeCards(composerBounds);
+        view.clipHomeCards(composerBounds,covers);
       }
     }
-    if (!ready || !n.surface) view.clipHomeCards(null);
+    if (!ready || !n.surface) view.clipHomeCards(null,covers);
+    for (const effect of effects) for (const node of [effect.halo,effect.glow,...effect.stars]) {
+      setStyle(node,'clipPath',node.hidden ? '' : occlusionClip(node.getBoundingClientRect(),covers,48));
+    }
     if (config.enabled) native.syncProjectPicker();
     syncMotion();
-    for (const previous of observedPanes) if (!config.enabled || ![n.main,n.contentRoot].includes(previous)) {resize.unobserve(previous);observedPanes.delete(previous);}
-    if (config.enabled) for (const pane of [n.main,n.contentRoot]) if (pane && !observedPanes.has(pane)) {resize.observe(pane);observedPanes.add(pane);}
+    const panes=[...(trackPane ? [n.main,n.contentRoot] : []),...(n.peeks ?? []).map(p=>p.content),...(config.enabled ? n.sidebar ?? [] : [])];
+    for (const previous of observedPanes) if (!panes.includes(previous)) {resize.unobserve(previous);observedPanes.delete(previous);}
+    for (const pane of panes) if (pane && !observedPanes.has(pane)) {resize.observe(pane);observedPanes.add(pane);}
   }
   const observedPanes = new Set();
-  const resize = new win.ResizeObserver(scheduleLayout);
+  const resize = new win.ResizeObserver(scheduleGeometry);
   const observer = new win.MutationObserver(records => {
-    if (records.some(r => !(r.target === background || background.contains(r.target) || r.target === view.host))) scheduleLayout();
+    native.observeAccessibilityMasks(records);
+    view.syncNativeModal();
+    if(glass.needsRepair())scheduleGeometry();
+    const relevant=records.filter(r=>!(glass.owns(r) || r.target===background || background.contains(r.target) || r.target===view.host || r.target===view.companion));
+    if (!relevant.length) return;
+    if (!relevant.some(r=>native.affectsBindings(r))) {interaction.ignoredMutationBatches++;return;}
+    bindingsDirty=true;
+    // Bind newly painted native nodes in the mutation checkpoint, before the
+    // browser can display a frame with its fallback surface. Geometry waits.
+    if (config.enabled && !doc.hidden) bindNative();
+    scheduleGeometry();
   });
-  observer.observe(doc.body, {childList:true, subtree:true, attributes:true, attributeFilter:['hidden','inert','aria-hidden','aria-pressed','aria-expanded','aria-controls','class','style','data-composer-placement','data-sidebar-collapsed']});
+  observer.observe(doc.body, {childList:true, subtree:true, attributes:true, attributeOldValue:true, attributeFilter:['hidden','inert','aria-hidden','data-aria-hidden','data-inert-ed','aria-pressed','aria-expanded','aria-controls','class','style','data-composer-placement','data-sidebar-collapsed','data-slate-sidebar-peeking','data-sticky','data-app-shell-surface-backing','data-composer-surface-variant','contenteditable','role']});
   async function refreshCatalog() {
     clearTimeout(catalogTimer);
     if (disposed || doc.hidden) return;
@@ -294,23 +342,32 @@ export async function startTheme(win = window, options = {}) {
     scheduleLayout();
     if (!disposed) catalogTimer = setTimeout(refreshCatalog, snapshot ? 30000 : 5000);
   }
-  function visibility() {scheduleCarousel(); syncMotion(); scheduleBackgroundRefresh(); paintBackground(); if (!doc.hidden) {refreshCatalog();refreshBackgrounds();}}
-  function focus() {if (performance.now()-started > 3000) {refreshCatalog();refreshBackgrounds();} scheduleLayout();}
+  const recovery = createWindowRecovery(win, {enabled:()=>config.enabled, recover:(reason,pass)=>native.recoverWindowLayout(reason,pass), layout:scheduleLayout});
+  function visibility() {
+    scheduleCarousel(); syncMotion(); scheduleBackgroundRefresh(); paintBackground();
+    if (doc.hidden) recovery.cancel();
+    else {recovery.request('visible');refreshCatalog();refreshBackgrounds();}
+  }
+  function focus() {
+    if (performance.now()-started > 3000) {refreshCatalog();refreshBackgrounds();}
+    recovery.request('focus'); scheduleLayout();
+  }
   function motion() {apply();}
   win.addEventListener('resize', scheduleLayout); win.addEventListener('focus', focus);
   win.addEventListener('popstate',scheduleLayout); win.addEventListener('hashchange',scheduleLayout);
-  doc.addEventListener('transitionend',scheduleLayout);
+  doc.addEventListener('transitionend',scheduleGeometry);
+  win.addEventListener('scroll',scheduleGeometry,true);
   doc.addEventListener('visibilitychange', visibility); reduced.addEventListener('change', motion);
-  doc.addEventListener('input', scheduleLayout); win.addEventListener('pagehide', dispose, {once:true});
-  function diagnose() {return {enabled:config.enabled, theme:config.theme, source:'native-capabilities', native:native.diagnose(), companion:view.diagnoseCompanion(), glass:{blur:config.cardBlur,opacity:config.opacity,homeClip:view.$('.aw-main').style.clipPath,cards:[...view.root.querySelectorAll('.aw-main .aw-glass')].map(card=>({kind:card.classList.contains('aw-welcome')?'welcome':'project',backdropFilter:win.getComputedStyle(card).backdropFilter,clip:card.style.clipPath}))}, backgrounds:{count:config.wallpaperIds.length,skipped:failedImages.size+(backgroundSnapshot.skipped??0),...player.diagnose()}, catalogReady:!!snapshot, projectCount:snapshot?.allProjects.length ?? 0, cloudProjectCount:snapshot?.allProjects.filter(p => p.kind === 'chatgpt').length ?? 0, pinnedProjectCount:config.pinnedProjects.filter(Boolean).length, catalogError:catalogError ? String(catalogError.message) : null, catalogFailures:snapshot?.errors ?? [], reducedMotion:reduced.matches, configSchema:config.schemaVersion, errors, nativeVisualAcceptance:false};}
+  doc.addEventListener('input', scheduleGeometry); win.addEventListener('pagehide', dispose, {once:true});
+  function diagnose() {return {interaction:{...interaction},enabled:config.enabled, theme:config.theme, source:'native-capabilities', native:native.diagnose(), companion:view.diagnoseCompanion(), glass:{...glass.diagnose(),blur:config.cardBlur,opacity:config.opacity,composerBlur:config.composerBlur,composerOpacity:config.composerOpacity,homeClip:view.$('.aw-main').style.clipPath,cards:[...view.root.querySelectorAll('.aw-main .aw-glass')].map(card=>({kind:card.classList.contains('aw-welcome')?'welcome':'project',backdropFilter:win.getComputedStyle(card).backdropFilter,clip:card.style.clipPath}))}, backgrounds:{count:config.wallpaperIds.length,skipped:failedImages.size+(backgroundSnapshot.skipped??0),...player.diagnose()}, catalogReady:!!snapshot, projectCount:snapshot?.allProjects.length ?? 0, cloudProjectCount:snapshot?.allProjects.filter(p => p.kind === 'chatgpt').length ?? 0, pinnedProjectCount:config.pinnedProjects.filter(Boolean).length, catalogError:catalogError ? String(catalogError.message) : null, catalogFailures:snapshot?.errors ?? [], reducedMotion:reduced.matches, configSchema:config.schemaVersion, errors, nativeVisualAcceptance:false};}
   function dispose() {
     if (disposed) return; disposed = true;
     clearTimeout(carouselTimer); clearTimeout(catalogTimer); clearTimeout(backgroundTimer); clearTimeout(saveTimer);
     if (layoutFrame !== null) win.cancelAnimationFrame(layoutFrame);
-    breathing.dispose(); player.dispose(); observer.disconnect(); resize.disconnect(); native.dispose(); journal.restore();
-    doc.removeEventListener('input', scheduleLayout); doc.removeEventListener('visibilitychange', visibility);
+    recovery.dispose(); breathing.dispose(); player.dispose(); glass.dispose(); observer.disconnect(); resize.disconnect(); native.dispose(); journal.restore();
+    doc.removeEventListener('input', scheduleGeometry); doc.removeEventListener('visibilitychange', visibility);
     win.removeEventListener('resize', scheduleLayout); win.removeEventListener('focus', focus); reduced.removeEventListener('change', motion);
-    win.removeEventListener('popstate',scheduleLayout); win.removeEventListener('hashchange',scheduleLayout); doc.removeEventListener('transitionend',scheduleLayout);
+    win.removeEventListener('popstate',scheduleLayout); win.removeEventListener('hashchange',scheduleLayout); doc.removeEventListener('transitionend',scheduleGeometry); win.removeEventListener('scroll',scheduleGeometry,true);
     nativeStyle.remove(); background.remove(); view.dispose();
     for (const key of rootStyles) doc.documentElement.style.removeProperty(key);
     delete win.__aemeathWishRuntime;
@@ -321,6 +378,7 @@ export async function startTheme(win = window, options = {}) {
   apply(); refreshCatalog();
   if(loaded.config?.schemaVersion !== CONFIG_VERSION)save();
   if (loaded.warning) view.toast(loaded.warning);
+  if (bridge.runtimeReady) await bridge.runtimeReady();
   return api;
 }
 

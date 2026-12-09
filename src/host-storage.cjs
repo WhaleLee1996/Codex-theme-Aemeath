@@ -24,10 +24,14 @@ function createStorage(root) {
     }
   }
   function saveConfig(value) {
-    if (!value || typeof value !== 'object' || Array.isArray(value) || value.schemaVersion !== 7) throw new Error('不支持的配置格式');
+    if (!value || typeof value !== 'object' || Array.isArray(value) || value.schemaVersion !== 8) throw new Error('不支持的配置格式');
     const prior = readConfig();
     if (fs.existsSync(config)) {
-      if (prior.config?.schemaVersion === 6 && !fs.existsSync(path.join(data,'settings.v6.json'))) fs.copyFileSync(config,path.join(data,'settings.v6.json'));
+      const priorVersion = prior.config?.schemaVersion;
+      if ([6,7].includes(priorVersion)) {
+        const migrationBackup = path.join(data, `settings.v${priorVersion}.json`);
+        if (!fs.existsSync(migrationBackup)) fs.copyFileSync(config,migrationBackup);
+      }
       const name = prior.corrupt ? 'settings.corrupt-' + Date.now() + '.json' : 'settings.previous.json';
       fs.copyFileSync(config, path.join(data, name));
     }

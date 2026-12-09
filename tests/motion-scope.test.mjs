@@ -53,7 +53,11 @@ test('manual brightness, zero peak, visibility pause and theme disable work on t
   assert.ok(effects.every(e => e.style.willChange === 'auto'));
   Object.defineProperty(doc,'hidden',{configurable:true,value:false});
   doc.dispatchEvent(new win.Event('visibilitychange')); await step();
-  assert.equal(scene.frames.size, 1); assert.equal(effects[0].style.opacity,opacity);
+  assert.equal(effects[0].style.opacity,opacity);
+  // Resume has a finite layout burst; after it settles only breathing remains.
+  await step(); await step();
+  await new Promise(resolve=>setTimeout(resolve,400)); await step(); await step();
+  assert.equal(scene.frames.size, 1);
   set('breathPeak',0); await step();
   assert.equal(scene.frames.size, 0); assert.ok(effects.every(e => e.style.opacity === '0'));
   set('enabled',false); await step();

@@ -1,28 +1,32 @@
-# 维护说明
+# 源码与维护
 
-## 文件职责
+## 主要职责
 
-- `src/core.mjs`：设置迁移、独立主题参数、项目排序。
-- `src/native.mjs` 与 `adapters/`：原生节点、导航和当前应用版本的接口适配。
-- `src/native-loader.mjs`：从原生已初始化的模块缓存取得服务；不执行原生模块工厂。
-- `src/ui.mjs`、`src/ui-template.html`、样式文件：设置与首页布局。
-- `src/ui-base.css`、`src/reference.json`：从已确认设计整理出的公共样式与初始参数，构建无需私人预览文件。
-- `src/motion.mjs`：输入框装饰的局部呼吸动画；多个输入框共享时钟，各自更新装饰层，禁止改为逐帧写全局继承变量。
-- `src/host-backgrounds.cjs`、`src/wallpaper-player.mjs`：按需读图、主题独立目录、有限 Blob URL 生命周期。
-- `src/host-storage.cjs`、`src/host-main.cjs`：项目内配置存储及受主窗口校验的 IPC。
-- `scripts/setup.py`：发现本机官方应用、选择资料模式、生成副本和快捷方式。
-- `scripts/stage_runtime.py`、`scripts/packaging_integrity.py`：只在项目内复制和打包；保留源文件哈希与完整性检查。
+- `core.mjs`：设置迁移、主题独立参数与项目排序。
+- `native.mjs`、`native-loader.mjs` 与 `adapters/`：原生节点、模块接口、导航和版本适配。
+- `ui.mjs`、`ui-template.html`、`companion-drag.mjs`：设置面板、首页和入口拖动。
+- `motion.mjs`：共享呼吸时钟，仅修改输入框装饰层。
+- `wallpaper-player.mjs`、`wallpaper-glass.mjs`：共享壁纸解码与有限 URL 生命周期；玻璃效果及原生交互需要实机复验。
+- `host-main.cjs`、`host-storage.cjs`、`host-backgrounds.cjs`：经过主窗口验证的 IPC、本地设置和图片读取。
+- `scripts/setup.py`：首次安装及公开渠道初始化，默认独立资料。
+- `scripts/bootstrap.mjs`：只依赖 Node 内置模块的启动前维护更新器。
+- `scripts/auto-care.mjs`、`auto-policy.mjs`：自动检查和恢复决策。
+- `managed_runtime.py`、`native_update.py`、`managed_storage.py`：事务、检查点、验证、容量与资料保护。
 
-## 更新适配
+## 发布目录与本机工作区
 
-先核对真实安装版本，再新增适配表；不要只改版本号绕过检查。至少回归首页／聊天、侧栏开关、聊天／工作切换、菜单定位、长输入、代码与写作卡片、小爱入口点击、背景轮播、退出主题及设置迁移。还要检查主对话与选中文字后的侧边聊天同时存在、隐藏／恢复／关闭侧栏、Chat 和 Work 的项目选择各自同步，以及 Work 欢迎卡在四列和两列布局中的位置。
+main 包含当前主题和维护源码，以及适用于干净下载的安装包装。公开构建不依赖私人预览；首次安装只附带 `assets/aemeath.webp`，不附带壁纸。快捷方式优先使用用户已有图标，否则使用程序图标。
 
-默认构建目标来自 `package.json` 的 `codexCompatibility`。维护旧适配时可用 `npm run build -- --app-version <已存在的适配版本>`，打包仍会核对目标版本、适配版本和原生文件哈希。请勿通过手改这些字段跳过适配核验。
+公开 `check.mjs`、`doctor.mjs`、安装和快捷方式脚本使用通用路径。维护者本机签名包保留已经实测的维护工具快照。主题 `src/`、原生适配和核心更新事务代码保持一致；发布记录明确两套测试范围，不把缺少私有官方样本的公开测试说成本机原生验收。
 
-背景 schema 3 中 `identityFolder` 只是稳定图片 ID 的盐值，不是文件读取路径。项目内目录通过 `relativeTo: workspace` 跟随移动，外部目录保持绝对路径。
+不要复制 data、profiles、runtime、诊断、私钥或原生代码缓存来“补全”仓库。历史一次性迁移工具保留为源码，但不应对不明目录执行；正常更新使用事务管理器。
 
-通用测试使用合成 DOM 和桥接夹具，不分发 Codex 原生 JavaScript。安装与打包核验从使用者自己的受支持安装读取原生文件，拒绝不匹配的版本。
+## 适配与验证
 
-## 报告问题
+核对真实版本和源文件哈希后再更新适配表，禁止只改版本字段。至少检查首页／聊天、侧栏悬停／固定、菜单、长输入框、选字、侧聊引用、主侧输入框、项目导航、深浅主题、入口拖动与归位，以及禁用后的原生恢复。
 
-请提供 Windows、主题与 Codex 版本、复现步骤，以及经过检查的局部截图。不要上传原资料目录、登录信息或完整诊断备份。优先在独立资料下复现；不自动上传日志或遥测。
+公开默认构建保持回归基线。对已有适配目标可执行 `npm run build -- --app-version <版本>`；首次安装器会自动选择本机对应目标。新增依赖必须更新锁文件。
+
+发布前运行构建、语法和两套语言测试；源码变化后重签包。使用 Git 引用的预期旧 SHA 做非强制更新，回读实际公开地址并校验签名及字节哈希，不能只凭分支存在就宣称发布。
+
+本机私钥只属于发布者，其他贡献者无需生成或上传私钥。创建 Fork 时应配置自己的渠道和信任身份，不能冒用原发布渠道。
